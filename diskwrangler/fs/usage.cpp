@@ -20,6 +20,8 @@
 
 #include <QHash>
 
+#include <functional>
+
 namespace dw {
 namespace fs {
 
@@ -309,6 +311,48 @@ device::RawLayout drawingLayout(const device::Container &c, const device::RawLay
     return l;
 }
 
+// Where a cell's bytes lie in a raw file's stored bytes (as CellIo reads them), -1 if nowhere.
+qint64 storedOffset(const device::Container *c, const UsageMap &map, const device::RawLayout &lay, const UsageTrack &t, int i) {
+    if (map.synthetic) return lay.trackOffset(t.cyl, t.head) + qint64(i) * t.sizes[i];
+    const device::Sector *s = c->sector(t.cyl, t.head, i);
+    return s ? s->fileOffset : -1;
+}
+
+// Runs through the cells of a raw file for which want(cell) holds, reading those next to each other in the file
+// together (up to 1 MB at a time), and gives each to f with its bytes. f returns false to stop.
+bool forStoredRuns(const device::Container *c, const UsageMap &map, const device::RawLayout &lay,
+                   const std::function<bool(int)> &want, const std::function<bool(int, const QByteArray &)> &f) {
+    const qint64 Chunk = 1 << 20;
+    qint64 runStart = -1, runEnd = -1;
+    QVector<QPair<int, int>> runCells;            // cell, its size
+    bool ok = true;
+    auto flush = [&] {
+        if (runCells.isEmpty() || !ok) { runCells.clear(); return; }
+        QByteArray d;
+        QString e;
+        if (c->readStored(runStart, runEnd - runStart, &d, &e) && d.size() == runEnd - runStart) {
+            qint64 at = 0;
+            for (const auto &rc : runCells) {
+                if (!f(rc.first, d.mid(int(at), rc.second))) { ok = false; break; }
+                at += rc.second;
+            }
+        }
+        runCells.clear();
+        runStart = runEnd = -1;
+    };
+    for (const UsageTrack &t : map.tracks) {
+        for (int i = 0; i < t.ids.size() && ok; ++i) {
+            const qint64 off = storedOffset(c, map, lay, t, i);
+            if (off < 0 || !want(t.first + i)) { flush(); continue; }
+            if (off != runEnd || runEnd - runStart + t.sizes[i] > Chunk) { flush(); runStart = runEnd = off; }
+            runCells.append(qMakePair(t.first + i, t.sizes[i]));
+            runEnd += t.sizes[i];
+        }
+    }
+    flush();
+    return ok;
+}
+
 } // namespace
 
 bool Disc::sectorBytes(const UsageMap &map, int cell, QByteArray *out) const {
@@ -410,33 +454,11 @@ bool Disc::usage(UsageMap *out, QString *err) const {
         if (!blankExcept(d, c.keep >= 0 ? out->keeps[c.keep] : KeepRanges())) c.use = Use::FreeData;
     };
     auto candidate = [&](int i) { return out->cells[i].use == Use::FreeBlank && !out->cells[i].bad; };
-    if (out->synthetic) {
+    if (out->synthetic || m_c->kind() == device::Kind::Raw) {
         // A raw file (a hard disc is millions of sectors): free sectors next to each other in the file are read
-        // together, up to 1 MB at a time.
-        const qint64 Chunk = 1 << 20;
-        qint64 runStart = -1, runEnd = -1;
-        QVector<QPair<int, int>> runCells;        // cell, its size
-        auto flush = [&] {
-            if (runCells.isEmpty()) return;
-            QByteArray d;
-            QString e;
-            if (m_c->readStored(runStart, runEnd - runStart, &d, &e) && d.size() == runEnd - runStart) {
-                qint64 at = 0;
-                for (const auto &rc : runCells) { classify(rc.first, d.mid(int(at), rc.second)); at += rc.second; }
-            }
-            runCells.clear();
-            runStart = runEnd = -1;
-        };
-        for (const UsageTrack &t : out->tracks) {
-            qint64 off = lay.trackOffset(t.cyl, t.head);
-            for (int i = 0; i < t.ids.size(); off += t.sizes[i], ++i) {
-                if (!candidate(t.first + i)) { flush(); continue; }
-                if (off != runEnd || runEnd - runStart + t.sizes[i] > Chunk) { flush(); runStart = runEnd = off; }
-                runCells.append(qMakePair(t.first + i, t.sizes[i]));
-                runEnd += t.sizes[i];
-            }
-        }
-        flush();
+        // together. A raw file with tracks of its own (a CP/M hard disc of 128-byte sectors) gives each sector's
+        // place in the file; its staged writes are in the stored bytes too.
+        forStoredRuns(m_c, *out, lay, candidate, [&](int i, const QByteArray &d) { classify(i, d); return true; });
     } else {
         const CellIo io{m_c, out, lay};
         for (int i = 0; i < out->cells.size(); ++i) {
@@ -473,19 +495,31 @@ bool Disc::wipe(const WipeOptions &o, WipeResult *result, QString *err, bool dry
         device::RawLayout lay;
         if (map.synthetic) lay = drawingLayout(*m_c, m_mapLayout);
         const CellIo io{m_c, &map, lay};
-        for (int i = 0; i < map.cells.size(); ++i) {
+        auto want = [&](int i) {
             const UsageCell &c = map.cells[i];
-            if (!useIsFree(c.use) || c.bad || c.mount < 0 || !can[c.mount]) continue;
-            QByteArray d;
-            if (!io.read(i, &d)) continue;
+            return useIsFree(c.use) && !c.bad && c.mount >= 0 && can[c.mount];
+        };
+        auto fill = [&](int i, const QByteArray &d) {
+            const UsageCell &c = map.cells[i];
             QByteArray w(d.size(), char(o.fill));
             if (c.keep >= 0)
                 for (const auto &k : map.keeps[c.keep])
                     for (int b = qMax(0, k.first); b < qMin(k.second, d.size()); ++b) w[b] = d[b];
-            if (w == d) continue;
+            if (w == d) return true;
             for (int b = 0; b < d.size(); ++b) if (w[b] != d[b]) ++result->bytes;
             ++result->sectors;
-            if (!io.write(i, w, e)) return false;
+            return io.write(i, w, e);
+        };
+        if (map.synthetic || m_c->kind() == device::Kind::Raw) {
+            // a raw file's free sectors read a run at a time (as the map reads them); a write stages only its own
+            if (!forStoredRuns(m_c, map, lay, want, fill)) return false;
+        } else {
+            for (int i = 0; i < map.cells.size(); ++i) {
+                if (!want(i)) continue;
+                QByteArray d;
+                if (!io.read(i, &d)) continue;
+                if (!fill(i, d)) return false;
+            }
         }
         if (o.deletedEntries)
             for (int m = 0; m < m_mounts.size(); ++m) {

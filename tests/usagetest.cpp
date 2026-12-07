@@ -260,6 +260,49 @@ int main(int argc, char **argv) {
         checkWipe("DFS double-sided", fd, c, m, bytes, files, 0xE5, {1});
     }
 
+    printf("DFS in a raw file with tracks of its own (as CP/M opens one): free sectors read a run at a time\n");
+    {
+        QByteArray img(400 * 256, 0);
+        img.replace(0, 512, catalogue(400, "RAW TRACKS"));
+        for (int s = 200; s < 210; ++s) img.replace(s * 256 + 40, 3, "old");     // old data in free sectors 200-209
+        spit(d + "/t.ssd", img);
+        spit(d + "/u.ssd", img);
+        // the same bytes twice: one opened with tracks (setRawLayout), one drawn by the map's layout (synthetic)
+        device::Container c, u;
+        CHECK(c.open(d + "/t.ssd", &err) && c.setRawLayout(layout(256, 10, 40, 1), &err), "open with tracks: " + err);
+        CHECK(u.open(d + "/u.ssd", &err), "open: " + err);
+        u.setRawPadding(0, 0);
+        device::Linear lin(&c), ulin(&u);
+        auto disc = std::make_shared<dfs::Disc>(), udisc = std::make_shared<dfs::Disc>();
+        dfs::Layout lay;
+        lay.sectorsPerSide = 400;
+        CHECK(disc->attach(&lin, 400 * 256, 0, lay, &err) && udisc->attach(&ulin, 400 * 256, 0, lay, &err), "attach: " + err);
+        auto vol = std::make_shared<dfs::Volume>(disc), uvol = std::make_shared<dfs::Volume>(udisc);
+        fs::Disc fd(&c), ud(&u);
+        fd.addMount({"drive 0", vol});
+        ud.addMount({"drive 0", uvol});
+        ud.setMapLayout(layout(256, 10, 40, 1));
+        for (auto v : {vol, uvol}) {
+            CHECK(v->write(fs::Path(), "BOOT", QByteArray(300, 'b'), {}, QDateTime(), false, &err), "write $.BOOT: " + err);
+            CHECK(v->write(fs::Path(), "DATA", QByteArray(1000, 'd'), {}, QDateTime(), false, &err), "write $.DATA: " + err);
+        }
+        // a staged write (not saved) into free sector 300: the map must see it
+        CHECK(lin.write(300 * 256 + 9, "staged", &err) && ulin.write(300 * 256 + 9, "staged", &err), "staged old data in sector 300");
+        fs::UsageMap m, um;
+        CHECK(fd.usage(&m, &err) && !m.synthetic && m.tracks.size() == 40 && m.cells.size() == 400, "the container's tracks: " + err);
+        CHECK(ud.usage(&um, &err) && um.synthetic && um.cells.size() == 400, "the same bytes drawn: " + err);
+        bool same = m.cells.size() == um.cells.size();
+        for (int i = 0; same && i < m.cells.size(); ++i) same = m.cells[i].use == um.cells[i].use;
+        CHECK(same && count(m, fs::Use::FreeData) == 11, QString("cell for cell the same; 11 free sectors hold data (%1)").arg(count(m, fs::Use::FreeData)));
+        const QMap<QString, QByteArray> files = contents(fd);
+        const QVector<QByteArray> bytes = cellBytes(fd, c, m);
+        fs::WipeResult r;
+        CHECK(fd.wipe(fs::WipeOptions(), &r, &err) && r.sectors == count(m, fs::Use::FreeData) + count(m, fs::Use::FreeBlank),
+              QString("every free sector filled (zeros to E5): %1").arg(r.sectors));
+        checkWipe("raw with tracks", fd, c, m, bytes, files, 0xE5);
+        CHECK(fd.wipe(fs::WipeOptions(), &r, &err) && r.sectors == 0, "a second time: nothing to fill");
+    }
+
     printf("DFS in an ImageDisk file: the container's own tracks\n");
     {
         device::Container c;
