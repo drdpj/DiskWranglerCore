@@ -110,7 +110,7 @@ public:
     QStringList units;                  // per mount: what UsageCell::unit counts ("sector", "block", "cluster")
     QStringList notes;                  // what the map couldn't show ("DOS: no disc map for this filesystem")
     int conflicts = 0;                  // sectors two files (or two mounts) both claimed
-    bool synthetic = false;             // the tracks are the program's layout (a raw file with none of its own)
+    bool synthetic = false;             // the tracks are the program's layout (a raw file: Disc::setMapLayout)
 
     int trackOf(int cell) const;        // the track holding a cell, -1 if none
     struct Total { int sectors = 0; qint64 bytes = 0; };

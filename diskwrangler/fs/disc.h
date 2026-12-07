@@ -96,8 +96,10 @@ public:
     // What every sector holds, from every mount's Volume::usage, merged as usage.h says. false: no container (a tape),
     // or the container's sectors can't be laid out. A mount whose volume has no map is named in out->notes.
     bool usage(UsageMap *out, QString *err) const;
-    // The tracks to draw a raw file in when it has no layout of its own (Acorn's raw images): its stored bytes cut
-    // into these tracks. Default: none (16 sectors of 256 bytes a row).
+    // The tracks to draw a raw file in (Acorn's raw images, which have no layout of its own; a UniFLEX disc, opened as
+    // one block a track): its stored bytes cut into these tracks, the map synthetic. Given, it is used for a raw file
+    // even when the file has a layout of its own. Default: none (a raw file with a layout is drawn in it; one without,
+    // 16 sectors of 256 bytes a row).
     void setMapLayout(const device::RawLayout &l) { m_mapLayout = l; }
     // The bytes of one cell of a map this disc made (staged writes included). false: the sector can't be read.
     bool sectorBytes(const UsageMap &map, int cell, QByteArray *out) const;

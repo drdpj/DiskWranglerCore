@@ -257,8 +257,9 @@ Two deliberate gaps:
 (Core v1.7.0; plan `design/plan/discmap.md`.) What every sector of a disc holds, and clearing what no file uses.
 
 - **The map** (`fs/usage.h`): `Disc::usage()` lays out one cell per sector, in tracks as the container has them (its
-  physical view), or, for a raw file with no layout (Acorn's raw images), in the tracks the program gives
-  (`Disc::setMapLayout`; else 16 sectors of 256 bytes a row). Each mount's `Volume::usage` reports into a `UsageSink`
+  physical view), or, for a raw file, in the tracks the program gives (`Disc::setMapLayout`: Acorn's raw images,
+  which have no layout, and UniFLEX's, opened as one 512-byte block a track); a raw file with no layout and none given
+  is drawn 16 sectors of 256 bytes a row. Each mount's `Volume::usage` reports into a `UsageSink`
   by bytes of a `Linear` (turned into stored offsets through its `SideOrder`, then into cells through the stored
   layout) or by physical sector (CP/M): system areas, directories, maps, each file's sectors (owned by its path), lost
   sectors, free space (with the bytes a wipe must keep in each free sector: FLEX's links), and the sectors a deleted

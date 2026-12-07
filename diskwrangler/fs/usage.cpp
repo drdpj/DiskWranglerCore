@@ -376,7 +376,10 @@ bool Disc::usage(UsageMap *out, QString *err) const {
         out->tracks.append(t);
         return &out->tracks.last();
     };
-    if (m_c->hasPhysical()) {
+    // a raw file is drawn in the program's map layout when it gives one, even when the file has tracks of its own (a
+    // UniFLEX disc opened as one 512-byte block a track): the layout is only how the stored bytes are cut into rows
+    const bool drawn = m_c->kind() == device::Kind::Raw && m_mapLayout.valid();
+    if (m_c->hasPhysical() && !drawn) {
         for (int cyl = 0; cyl < m_c->cylinders(); ++cyl)
             for (int head = 0; head < m_c->heads(); ++head) {
                 const int n = m_c->sectorCount(cyl, head);
