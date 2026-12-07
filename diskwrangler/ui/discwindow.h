@@ -51,6 +51,7 @@
 #include <QJsonArray>
 #include <QList>
 #include <QMainWindow>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -61,6 +62,7 @@
 #include <diskwrangler/app/document.h>
 #include <diskwrangler/fs/detection.h>
 #include <diskwrangler/fs/volume.h>
+#include <diskwrangler/ui/discmap.h>
 #include <diskwrangler/ui/dragoutmime.h>
 #include <diskwrangler/ui/importsession.h>
 #include <diskwrangler/ui/volumepane.h>
@@ -74,6 +76,7 @@ class QTabWidget;
 namespace dw {
 namespace ui {
 
+
 class DiscWindow : public QMainWindow, public PaneHost {
     Q_OBJECT
 public:
@@ -82,6 +85,7 @@ public:
     enum class Act {
         NewWindow, NewImage, Open, Save, SaveAs, Revert, Close, Quit,
         View, Extract, AddFiles, AddFolder, Copy, Paste, Rename, Properties, Delete, NewDirectory,
+        DiscMap, ClearUnused,            // core v1.7.0: the disc map window, clearing unused space
     };
     struct ActionSpec {
         QString text;                    // menu text with its & ("E&xtract to folder..."); empty: no such action
@@ -192,6 +196,13 @@ public:
     bool applyProperties(const QVector<PropertyChange> &changes, QString *err);
     // A disc attribute without the dialog: Volume::setVolumeAttrs in one transaction. Writable, else "read-only: ...".
     bool applyVolumeAttrs(int mount, const fs::AttrValues &values, QString *err);
+    // Clearing unused space without the dialog (core v1.7.0): Disc::wipe on every mount writable() lets be changed, then
+    // refreshChanged(every mount). false: nothing was changed (err).
+    bool clearUnusedSpace(const fs::WipeOptions &o, fs::WipeResult *result, QString *err);
+    // The disc map window, while it is open (null otherwise).
+    DiscMapWindow *discMapWindow() const { return m_mapWin; }
+    // Selects a file of the disc in its pane (the tab made current), as a click on the map does. false: no row for it.
+    bool selectItem(int mount, const fs::Path &path);
 
     // ----- importing (importsession.h): Add files, drops, Paste and drops from another window all end here
     // Imports items into dir of mount through an ImportSession with the program's importHooks(mount) (the conflict
@@ -263,6 +274,13 @@ public slots:
     // Check: Disc::validateAll, each mount's report beside it, shown by showCheck (default: checkText in a message
     // titled "Check disc", a warning if there are errors).
     virtual void checkDisc();
+    // The disc map (core v1.7.0): a window beside this one showing what every sector holds (ui/discmap.h), kept up to
+    // date as the disc changes (at every updateUi, when the staging differs from what it was drawn from), its cells
+    // of the selected files picked out; a click on a file's cell selects it here. One per window.
+    virtual void showDiscMap();
+    // Clear unused space: the kit's dialog (fill byte, deleted entries; what it will change), then clearUnusedSpace.
+    // Under autoAnswer: E5, deleted entries erased, no dialog.
+    virtual void clearUnused();
 
     // New window: createWindow().
     virtual void newWindow() { createWindow(); }
@@ -438,7 +456,18 @@ private:
     void showContextMenu(const QPoint &pos);
     void updateTabs();
     bool exportEntry(const fs::Volume *v, const fs::Path &path, const fs::Entry &e, TransferItem *t, QString *err, int depth) const;
+    void updateDiscMap();
+    bool discMapAvailable(bool forWriting) const;
     QHash<int, QAction *> m_actions;
+    QPointer<DiscMapWindow> m_mapWin;
+    struct MapStamp {
+        const void *container = nullptr;
+        QString path;
+        int kind = 0, mounts = 0;
+        device::RawLayout layout;
+        device::Container::Snapshot staged;
+        bool valid = false;
+    } m_mapStamp;
     QVector<VolumePane *> m_panes;
     QStringList m_groups;
     QTabWidget *m_tabs = nullptr;

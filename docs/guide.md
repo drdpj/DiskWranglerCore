@@ -117,6 +117,10 @@ What to fill in:
 - `list`, `read`, `write`, `remove`, and as the filesystem allows `mkdir`, `rename`, `setAttrs`, `setVolumeAttrs`.
 - `check()`: errors make the volume read-only and veto a save; warnings are shown.
 - `reload()`: forward to the class's.
+- The disc map (core v1.7.0; `fs/usage.h`): `hasUsage()`, `usage(sink)` (what each of its sectors holds: system,
+  directory, map, each file's, lost, free with the bytes a wipe must keep, a deleted file's) and `eraseDeleted()`
+  (clear deleted entries without hiding a live one behind a never-used slot). Without them the map shows the volume's
+  sectors as outside it and clearing leaves it alone. A volume inside a file of another is a `Mount::nested` mount.
 - Where the filesystem has its own path syntax, `parsePath` / `displayPath` (DFS: `A.PROG`). Where an incoming item
   needs placing by rules of its own, `placeIncoming` (ADFS puts DFS letters in subdirectories). Levels that aren't
   directories (CP/M user areas) are `NodeKind::Namespace`.

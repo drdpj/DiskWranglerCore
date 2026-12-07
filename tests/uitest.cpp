@@ -45,6 +45,11 @@
 #include <diskwrangler/xfer/mime.h>
 #include <diskwrangler/xfer/retrofiles.h>
 #include "memvolume.h"
+#include <diskwrangler/fs/fat/fatvolume.h>
+#include <diskwrangler/fs/usage.h>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QMouseEvent>
 
 using namespace dw;
 
@@ -1145,6 +1150,182 @@ static void sixcTests() {
 }
 
 // Last: it changes the application's names.
+// ------------------------------------------------------------------------------------------------ the disc map
+
+// A PC 720K FAT disc in a raw image made in memory (its own tracks: 80 cylinders, 2 heads, 9 sectors of 512).
+class FatDocument : public dw::app::Document {
+public:
+    FatDocument() {
+        dw::device::RawLayout l;
+        l.seclen = 512; l.sectrk = 9; l.cyls = 80; l.heads = 2; l.firstId = 1;
+        m_c.createBlank(dw::device::Kind::Raw, l, QString());
+        m_lin = dw::device::Linear(&m_c);
+        QByteArray boot(512 * 14, 0);
+        const unsigned char bpb[] = {0xEB, 0x3C, 0x90, 'M', 'S', 'D', 'O', 'S', '5', '.', '0', 0x00, 0x02, 2, 1, 0, 2, 112, 0,
+                                     0xA0, 0x05, 0xF9, 3, 0, 9, 0, 2, 0};
+        boot.replace(0, int(sizeof(bpb)), QByteArray(reinterpret_cast<const char *>(bpb), int(sizeof(bpb))));
+        boot[510] = char(0x55); boot[511] = char(0xAA);
+        for (int fat : {1, 4}) { boot[fat * 512] = char(0xF9); boot[fat * 512 + 1] = char(0xFF); boot[fat * 512 + 2] = char(0xFF); }
+        QString err;
+        m_lin.write(0, boot, &err);
+        m_fat = std::make_shared<dw::fat::Volume>();
+        m_fat->attach(&m_lin, 0, 737280, &err);
+        m_disc.setContainer(&m_c);
+        m_disc.addMount({"DOS", std::make_shared<dw::fat::FsVolume>(m_fat)});
+    }
+    dw::fs::Disc &disc() override { return m_disc; }
+    const dw::fs::Disc &disc() const override { return m_disc; }
+    bool isOpen() const override { return true; }
+    QString path() const override { return "/nowhere/fat.img"; }
+    bool save(bool, QString *) override { m_c.discardPending(); return true; }
+    bool saveAs(const QString &, dw::device::Kind, QString *) override { return true; }
+    QString readOnlyWhy(int) const override { return readOnly; }
+    QString readOnly;
+private:
+    dw::device::Container m_c;
+    dw::device::Linear m_lin;
+    std::shared_ptr<dw::fat::Volume> m_fat;
+    dw::fs::Disc m_disc;
+};
+
+class MapWindow : public dw::ui::DiscWindow {
+public:
+    explicit MapWindow(dw::app::Document *d) : m_doc(d) { setupKit(); refresh(); }
+    dw::app::Document *document() const override { return m_doc; }
+    dw::app::AppInfo appInfo() const override { dw::app::AppInfo a; a.name = "Map Test"; return a; }
+    QStringList shown;
+protected:
+    ActionSpec actionSpec(Act a) const override {
+        switch (a) {
+        case Act::DiscMap: return {"Disc &map...", {}, QString(), QString()};
+        case Act::ClearUnused: return {"&Clear unused space...", {}, QString(), QString()};
+        default: return {};
+        }
+    }
+    dw::ui::PaneLayout paneLayout(const QString &) const override { dw::ui::PaneLayout l; l.columns = {{"Name", "", false}}; return l; }
+    void showMessage(const QString &t) override { shown << t; }
+    void message(const QString &title, const QString &text, bool) override { shown << title + ": " + text; }
+private:
+    dw::app::Document *m_doc;
+};
+
+#define CHECKQ(cond, msg) CHECK(cond, qPrintable(QString(msg)))
+
+static void discMapTests() {
+    using namespace dw;
+    FatDocument doc;
+    MapWindow w(&doc);
+    QString err;
+    fs::Volume *v = doc.disc().volume(0);
+    CHECKQ(doc.disc().transact([&](QString *e) {
+              return v->write(fs::Path(), "GONE.TXT", QByteArray(2000, 'g'), {}, QDateTime(), false, e) &&
+                     v->write(fs::Path(), "KEEP.TXT", QByteArray(3000, 'k'), {}, QDateTime(), false, e) &&
+                     v->remove(fs::Path({"GONE.TXT"}), e);
+          }, &err), "two files written, one deleted: " + err);
+    w.refresh();
+    CHECKQ(w.action(ui::DiscWindow::Act::DiscMap)->isEnabled() && w.action(ui::DiscWindow::Act::ClearUnused)->isEnabled(), "both actions enabled");
+    CHECKQ(!w.discMapWindow(), "no map until asked for");
+    w.action(ui::DiscWindow::Act::DiscMap)->trigger();
+    ui::DiscMapWindow *m = w.discMapWindow();
+    CHECKQ(m && m->isVisible() && m->windowTitle() == "Disc map - fat.img", "Disc map opens its window: " + (m ? m->windowTitle() : QString()));
+    if (!m) return;
+    CHECKQ(m->map().cells.size() == 1440 && !m->map().synthetic && m->map().tracks.size() == 160 && m->grid()->rows() == 160,
+          "1440 sectors in the raw file's own 160 tracks");
+    int deleted = 0, keepOwner = -1;
+    for (const fs::UsageCell &c : m->map().cells) if (c.use == fs::Use::Deleted) ++deleted;
+    for (int o = 0; o < m->map().owners.size(); ++o) if (m->map().owners[o].path == fs::Path({"KEEP.TXT"})) keepOwner = o;
+    CHECKQ(deleted == 4 && keepOwner >= 0, QString("GONE.TXT's 2 clusters shown deleted (%1 sectors), KEEP.TXT owns some").arg(deleted));
+    int keepCell = -1;
+    for (int i = 0; i < m->map().cells.size() && keepCell < 0; ++i) if (m->map().cells[i].owner == keepOwner) keepCell = i;
+    const QString tip = m->grid()->describe(keepCell);
+    CHECKQ(tip.startsWith("Cylinder 1, side 0, sector ID 1 (512 bytes)") && tip.contains("/KEEP.TXT, its sector 1") && tip.contains("File"), "a cell's tooltip: " + tip);
+
+    // a sector shown beside the grid: what it is, and its bytes
+    CHECKQ(m->hexText().isEmpty() && m->detailText().startsWith("Click a sector"), "nothing shown until a sector is clicked");
+    {
+        const QRect r = m->grid()->rectOf(keepCell);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(r.center()), m->grid()->mapToGlobal(QPointF(r.center())), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+#else
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(r.center()), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+#endif
+        QApplication::sendEvent(m->grid(), &press);
+    }
+    CHECKQ(m->grid()->current() == keepCell, "a click shows the sector");
+    const QString det = m->detailText();
+    CHECKQ(det.contains("cylinder 1, side 0, sector ID 1") && det.contains("512 bytes") && det.contains("sector 18 of 1440 on the disc, 1 of 9")
+               && det.contains("/KEEP.TXT") && det.contains("its sector 1 of 6") && det.contains("\nSector\n18"),
+           "its details: " + det);
+    CHECKQ(m->hexText().startsWith("0000  6B 6B 6B 6B 6B 6B 6B 6B  6B 6B") && m->hexText().contains("kkkkkkkkkkkkkkkk")
+               && m->hexText().split('\n').size() == 32, "its bytes in hex: " + m->hexText().left(80));
+    auto key = [&](int k) { QKeyEvent e(QEvent::KeyPress, k, Qt::NoModifier); QApplication::sendEvent(m->grid(), &e); };
+    key(Qt::Key_Right);
+    CHECKQ(m->grid()->current() == keepCell + 1 && m->detailText().contains("sector ID 2"), "the right arrow: the next sector");
+    key(Qt::Key_Up);
+    CHECKQ(m->grid()->current() == keepCell + 1 - 9 && m->detailText().contains("cylinder 0, side 1, sector ID 2"), "the up arrow: the track before");
+    m->showCell(0);
+    CHECKQ(m->detailText().contains("System") || m->detailText().contains("system"), "the boot sector: " + m->detailText());
+    CHECKQ(m->hexText().startsWith("0000  EB 3C 90 4D 53 44 4F 53") && m->hexText().contains(".<.MSDOS5.0"), "its bytes: " + m->hexText().left(80));
+    m->showCell(keepCell);
+
+    // the selection both ways
+    ui::VolumePane *pane = w.pane();
+    QTreeWidgetItem *row = pane->findRow(0, fs::Path({"KEEP.TXT"}));
+    CHECKQ(row, "KEEP.TXT has a row");
+    if (row) { pane->setCurrentItem(row); row->setSelected(true); }
+    CHECKQ(m->grid()->highlight() == QSet<int>{keepOwner}, "selecting KEEP.TXT picks its cells out on the map");
+    pane->clearSelection();
+    CHECKQ(m->grid()->highlight().isEmpty(), "and nothing when nothing is selected");
+    emit m->grid()->ownerClicked(keepOwner);
+    CHECKQ(w.selectedFiles().size() == 1 && w.selectedFiles()[0].path == fs::Path({"KEEP.TXT"}), "a click on its cell selects KEEP.TXT in the window");
+
+    // clearing
+    const device::Container::Snapshot staged = doc.disc().container()->snapshot();
+    ui::WipeDialog dlg(&w, &doc.disc(), [&](int mt, QString *why) { *why = w.readOnlyReason(mt); return why->isEmpty(); });
+    const QString what = dlg.findChildren<QLabel *>().last()->text();
+    CHECKQ(what.contains("sector(s) will be filled with E5.") && what.contains("1 deleted entry will be erased."), "the dialog says what it will change: " + what);
+    CHECKQ(doc.disc().container()->snapshot() == staged, "the dialog's dry run leaves the staging as it was");
+    const bool before = ui::DiscWindow::autoAnswer;
+    ui::DiscWindow::autoAnswer = true;
+    w.action(ui::DiscWindow::Act::ClearUnused)->trigger();
+    CHECKQ(!w.shown.isEmpty() && w.shown.last().startsWith("Cleared unused space: ") && w.shown.last().endsWith("filled with E5, 1 deleted entry erased"),
+          "Clear unused space: " + w.shown.value(w.shown.size() - 1));
+    deleted = 0;
+    for (const fs::UsageCell &c : m->map().cells) if (c.use == fs::Use::Deleted || c.use == fs::Use::FreeData) ++deleted;
+    CHECKQ(doc.dirty() && deleted == 0, "the disc is changed, and the map shows it at once: no deleted file, no old data");
+    CHECKQ(m->grid()->current() == keepCell && m->hexText().startsWith("0000  6B 6B"), "the sector shown stays shown, read again");
+    ui::WipeDialog again(&w, &doc.disc(), [&](int mt, QString *why) { *why = w.readOnlyReason(mt); return why->isEmpty(); });
+    CHECKQ(again.findChildren<QLabel *>().last()->text().startsWith("Nothing to change"), "a second time: nothing to change");
+    again.findChild<QLineEdit *>()->setText("0");
+    emit again.findChild<QLineEdit *>()->editingFinished();
+    CHECKQ(again.options().fill == 0 && again.findChildren<QLabel *>().last()->text().contains("will be filled with 00."), "another byte: 00");
+    ui::DiscWindow::autoAnswer = before;
+
+    doc.readOnly = "test reason";
+    w.updateUi();
+    CHECKQ(w.action(ui::DiscWindow::Act::DiscMap)->isEnabled() && !w.action(ui::DiscWindow::Act::ClearUnused)->isEnabled(),
+          "read-only: the map is there, clearing isn't");
+    doc.readOnly.clear();
+
+    memvol::MemDocument mem;
+    MapWindow mw(&mem);
+    CHECKQ(!mw.action(ui::DiscWindow::Act::DiscMap)->isEnabled(), "a disc with no volume that has a map: no Disc map");
+    m->close();
+    QApplication::processEvents();
+
+    // a disc too big to draw a cell a sector: runs, 64 to a row
+    fs::UsageMap big;
+    fs::UsageTrack t;
+    t.first = 0;
+    for (int i = 0; i < 40000; ++i) { t.ids << i; t.sizes << 256; big.cells << fs::UsageCell(); }
+    big.tracks << t;
+    big.cells[5].use = fs::Use::File;
+    ui::DiscMapGrid g;
+    g.setMap(&big, {"HD"}, {nullptr});
+    CHECKQ(g.rows() == (20000 + 63) / 64 && g.describe(4).startsWith("Sectors 4 to 5") && g.describe(4).contains("file: 1"),
+          QString("40000 sectors: %1 rows of runs of 2: %2").arg(g.rows()).arg(g.describe(4)));
+}
+
 static void startupTests() {
     printf("== the start-up (step 6c)\n");
     CHECK(dw::xfer::dragDirPrefix("someprogram") == QDir::temp().filePath("someprogram-drag-"), "a program's drag folders");
@@ -1304,6 +1485,8 @@ int main(int argc, char **argv) {
     kitTests();
     openTests();
     sixcTests();
+    printf("== the disc map (core v1.7.0)\n");
+    discMapTests();
     startupTests();
 
     printf(failures ? "%d FAILURES\n" : "all ok\n", failures);

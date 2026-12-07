@@ -32,6 +32,7 @@
 
 #include <diskwrangler/device/container.h>
 #include <diskwrangler/device/staged.h>
+#include <diskwrangler/fs/usage.h>
 #include <diskwrangler/fs/volume.h>
 
 namespace dw {
@@ -53,6 +54,9 @@ public:
         // Whether the staged writes touch this mount (validateTouched). Empty: any staged write does (the mount
         // takes the whole disc). Acorn's DOS Plus partition inside ADFS gives its own region.
         std::function<bool()> touched;
+        // The mount lies inside a file of an earlier mount (the DOS Plus partition in ADFS's $.DOS.DRIVE_C): on the
+        // disc map its report replaces what the earlier mounts said about its sectors (usage.h).
+        bool nested = false;
     };
 
     // The container must outlive the Disc. (An app's image class may own it: Acorn's Adfs::Image does.)
@@ -88,12 +92,31 @@ public:
     bool dirty() const { return m_s && m_s->hasPending(); }
     void revert();                       // drops the staged writes; every volume reloads
 
+    // ----- the disc map (usage.h)
+    // What every sector holds, from every mount's Volume::usage, merged as usage.h says. false: no container (a tape),
+    // or the container's sectors can't be laid out. A mount whose volume has no map is named in out->notes.
+    bool usage(UsageMap *out, QString *err) const;
+    // The tracks to draw a raw file in when it has no layout of its own (Acorn's raw images): its stored bytes cut
+    // into these tracks. Default: none (16 sectors of 256 bytes a row).
+    void setMapLayout(const device::RawLayout &l) { m_mapLayout = l; }
+    // The bytes of one cell of a map this disc made (staged writes included). false: the sector can't be read.
+    bool sectorBytes(const UsageMap &map, int cell, QByteArray *out) const;
+    device::RawLayout mapLayout() const { return m_mapLayout; }
+    // Clears unused space, in one transaction: every sector the map calls free (free, holding old data, or a deleted
+    // file's) in a mount that can be changed is filled with o.fill (apart from the bytes its volume keeps), writing
+    // only sectors whose bytes change; then, with o.deletedEntries, each such mount's Volume::eraseDeleted. writable
+    // says which mounts can be changed (default: not Mount::readOnly); the others are listed in result->skipped.
+    // dryRun: everything is worked out and counted, then put back. false: nothing was changed (err).
+    bool wipe(const WipeOptions &o, WipeResult *result, QString *err, bool dryRun = false,
+              const std::function<bool(int mount, QString *why)> &writable = {});
+
 private:
     Report validate(bool touchedOnly, QVector<Report> *perMount) const;
     bool reloadAll(QString *err);
     device::Container *m_c = nullptr;
     device::Staged *m_s = nullptr;                   // m_c, or a tape
     QVector<Mount> m_mounts;
+    device::RawLayout m_mapLayout;
 };
 
 } // namespace fs

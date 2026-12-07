@@ -16,6 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "volume.h"
+#include "usage.h"
 
 namespace dw {
 namespace fs {
@@ -74,6 +75,11 @@ bool Volume::rename(const Path &, const Path &, QString *err) {
 bool Volume::setVolumeAttrs(const AttrValues &a, QString *err) {
     if (a.isEmpty()) return true;
     *err = "this volume has no attributes to set";
+    return false;
+}
+
+bool Volume::usage(UsageSink *, QString *err) const {
+    *err = "no disc map for " + fsId().toUpper();
     return false;
 }
 

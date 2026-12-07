@@ -18,9 +18,11 @@ include($$PWD/diskwrangler-device.pri)
 HEADERS += $$PWD/diskwrangler/fs/detection.h \
            $$PWD/diskwrangler/fs/disc.h \
            $$PWD/diskwrangler/fs/presets.h \
+           $$PWD/diskwrangler/fs/usage.h \
            $$PWD/diskwrangler/fs/volume.h
 SOURCES += $$PWD/diskwrangler/fs/detection.cpp \
            $$PWD/diskwrangler/fs/disc.cpp \
            $$PWD/diskwrangler/fs/presets.cpp \
+           $$PWD/diskwrangler/fs/usage.cpp \
            $$PWD/diskwrangler/fs/volume.cpp
 }

@@ -252,6 +252,41 @@ Two deliberate gaps:
 - **No inode or handle API.** Everything goes by path, because the main window already re-resolves (parent, name) after every change. Path lookups are cheap at these disc sizes.
 - **No streaming.** Files are `QByteArray`s, as now. The largest file on any of these filesystems is a few MB.
 
+## Disc map
+
+(Core v1.7.0; plan `design/plan/discmap.md`.) What every sector of a disc holds, and clearing what no file uses.
+
+- **The map** (`fs/usage.h`): `Disc::usage()` lays out one cell per sector, in tracks as the container has them (its
+  physical view), or, for a raw file with no layout (Acorn's raw images), in the tracks the program gives
+  (`Disc::setMapLayout`; else 16 sectors of 256 bytes a row). Each mount's `Volume::usage` reports into a `UsageSink`
+  by bytes of a `Linear` (turned into stored offsets through its `SideOrder`, then into cells through the stored
+  layout) or by physical sector (CP/M): system areas, directories, maps, each file's sectors (owned by its path), lost
+  sectors, free space (with the bytes a wipe must keep in each free sector: FLEX's links), and the sectors a deleted
+  file's entry still points at, where nothing has reused them. Free space is then read: blank (every byte the same,
+  apart from the kept ones) or holding old data. Sectors the container can't give (missing, CRC errors, past the end
+  of a short file) are unreadable.
+- **Several mounts** (owner, 7 Dec 2026: "think about how we deal with FAT within another format"): a mount marked
+  `Mount::nested` (the DOS Plus partition in ADFS's `$.DOS.DRIVE_C`) replaces what earlier mounts said of its sectors;
+  otherwise a sector some mount uses is never free, whatever another says, and between two uses the first mount's
+  stays (Acorn's 640K disc, ADFS and DOS Plus at once: DOS's reserved sectors are ADFS's map, root and `dosboot`).
+  Within one mount a use beats free and a deleted file's data beats plain free space. Free space counts only for a
+  sector a report covers whole.
+- **Clearing** (`Disc::wipe`): one transaction that fills every cell the merged map calls free, in a mount that can be
+  changed (the caller says which), writing only sectors whose bytes change; then, if asked, each such mount's
+  `Volume::eraseDeleted`. The volumes never fill their own free space, so no volume can overwrite another's sectors.
+  A dry run works everything out and puts it back (the window's dialog says what will change).
+- **Deleted entries**: the filesystem's search may stop at the first never-used slot (FLEX; DOS at `00`), so a deleted
+  entry before a live one keeps its deleted mark with its other bytes cleared; one after the last live entry becomes
+  never used. DFS has no deleted entries, but leaves the old entries in the catalogue's slots after its file count:
+  they are cleared without rewriting the catalogue.
+- **Front ends**: `map` and `wipe` (docs/cli.md); in the window kit, `Act::DiscMap` (a window beside the disc's,
+  `ui/discmap.h`, rebuilt at `updateUi` whenever the container's staging, path, kind, layout or mounts differ from what
+  it was drawn from; the cells stretched to its width; the selected files' cells picked out; a click selects the file
+  and shows the sector beside the grid, where it is, what it holds, who owns it and its bytes in hex, the arrow keys
+  moving on: owner, 7 Dec 2026) and `Act::ClearUnused` (the
+  dialog: fill byte, E5 to start with, and deleted entries, on by default). A program shows them by giving their
+  texts in `actionSpec`.
+
 ## Detection, transfer and viewers
 
 Detection, cross-disc copying and file viewing all become registries that plug-ins add to; the core runs them and the apps supply the knowledge.
@@ -973,3 +1008,12 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    blank DFS disc), so `--fs=atom` opens one. Presets `atom-ss40` ... `atom-ds80`. The CLI's `put` takes
    `--atominpc` for a tool that lists it (`PutOptions::atomInPc`: the host files have AtomInPC's 16-byte header; the
    program reads it). `DW_CORE_VERSION` is 1.6.0.
+10. **The disc map and clearing unused space (core v1.7.0, series `map-core`).** The owner asked for a track and
+   sector view of every disc (where files lie, what is used, what deleted data is left) and for clearing unused space
+   back to E5. `fs/usage.h` (the map, the sink a volume fills, `Disc::usage`, `Disc::wipe`), `Volume::hasUsage`,
+   `usage` and `eraseDeleted` (defaults: none), `Disc::Mount::nested`, `Disc::setMapLayout`; the DFS module (Watford
+   and Atom too) and the FAT module report and clear; the CLI's `map` and `wipe`; the kit's map window and dialog
+   (`Act::DiscMap`, `Act::ClearUnused`). See "Disc map" above. Tests: `usagetest` (every wipe checked sector by
+   sector: free sectors the fill byte, every other one unchanged but directories, files read the same, a clean check,
+   a second wipe idle), `clitest` and `uitest` sections. Nothing a program shows changes until it gives the two
+   actions their texts. `DW_CORE_VERSION` is 1.7.0.

@@ -33,6 +33,7 @@ HEADERS += $$PWD/diskwrangler/app/appinfo.h \
            $$PWD/diskwrangler/text/textviews.h \
            $$PWD/diskwrangler/text/viewers.h \
            $$PWD/diskwrangler/ui/buttonbar.h \
+           $$PWD/diskwrangler/ui/discmap.h \
            $$PWD/diskwrangler/ui/discwindow.h \
            $$PWD/diskwrangler/ui/dragoutmime.h \
            $$PWD/diskwrangler/ui/handoffdialog.h \
@@ -50,6 +51,7 @@ HEADERS += $$PWD/diskwrangler/app/appinfo.h \
 SOURCES += $$PWD/diskwrangler/app/handoff.cpp \
            $$PWD/diskwrangler/text/textviews.cpp \
            $$PWD/diskwrangler/text/viewers.cpp \
+           $$PWD/diskwrangler/ui/discmap.cpp \
            $$PWD/diskwrangler/ui/discwindow.cpp \
            $$PWD/diskwrangler/ui/dragoutmime.cpp \
            $$PWD/diskwrangler/ui/handoffdialog.cpp \

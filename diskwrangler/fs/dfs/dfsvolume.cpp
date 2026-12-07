@@ -17,6 +17,8 @@
  */
 #include "dfsvolume.h"
 
+#include <diskwrangler/fs/usage.h>
+
 namespace dw {
 namespace dfs {
 
@@ -126,6 +128,15 @@ bool Volume::list(const fs::Path &dir, QVector<fs::Entry> *out, QString *err) co
     }
     return true;
 }
+
+bool Volume::usage(fs::UsageSink *sink, QString *) const {
+    QVector<int> owners;
+    for (const File &f : m_d->files()) owners << sink->owner(fs::Path({f.fullName()}));
+    m_d->usage(sink, [&](int i) { return owners.value(i, -1); });
+    return true;
+}
+
+bool Volume::eraseDeleted(fs::WipeResult *result, QString *err) { return m_d->eraseSlack(&result->entries, err); }
 
 bool Volume::find(const fs::Path &p, int *idx, QString *err) const {
     if (p.parts.size() != 1) { *err = "no such file: " + p.toString(); return false; }

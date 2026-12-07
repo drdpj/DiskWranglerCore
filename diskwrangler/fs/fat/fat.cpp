@@ -17,6 +17,8 @@
  */
 #include "fat.h"
 
+#include <diskwrangler/fs/usage.h>
+
 #include <diskwrangler/app/clock.h>
 #include <diskwrangler/fs/presets.h>
 
@@ -690,6 +692,116 @@ void addPresets(fs::PresetRegistry &r) {
         p.extra["fatFormat"] = int(l.fmt);
         r.add(p);
     }
+}
+
+// ------------------------------------------------------------- the disc map
+
+void Volume::walkDirs(const std::function<void(quint32, const fs::Path &, const QVector<Region> &, const QByteArray &)> &f) const {
+    QSet<quint32> seen;
+    std::function<void(quint32, const fs::Path &, int)> walk = [&](quint32 dir, const fs::Path &path, int depth) {
+        if (depth > 32 || (dir != 0 && seen.contains(dir))) return;
+        seen.insert(dir);
+        QVector<Region> rg;
+        QByteArray data;
+        QString e;
+        if (!dirRegions(dir, &rg, &e) || !readRegions(rg, &data, &e)) return;
+        f(dir, path, rg, data);
+        for (int i = 0; i + 32 <= data.size(); i += 32) {
+            const char *p = data.constData() + i;
+            const quint8 first = quint8(p[0]);
+            if (first == 0) break;
+            if (first == 0xE5 || (p[11] & 0x0F) == 0x0F || (p[11] & 0x08)) continue;
+            const DEntry d = parseEntry(p);
+            if (d.isDir() && d.name != "." && d.name != ".." && d.cluster >= 2) walk(d.cluster, path.child(d.name), depth + 1);
+        }
+    };
+    walk(0, fs::Path(), 0);
+}
+
+void Volume::usage(fs::UsageSink *sink) const {
+    if (!m_lin) return;
+    sink->setUnitName("sector");
+    const qint64 base = qint64(m_sin) * 256;
+    auto mark = [&](quint64 off, quint64 len, fs::Use u, int owner) {
+        sink->mark(*m_lin, base + qint64(off), qint64(len), u, owner, qint64(off / m_bps), int(m_bps));
+    };
+    mark(0, quint64(m_res) * m_bps, fs::Use::System, -1);
+    mark(quint64(m_res) * m_bps, quint64(m_nfats) * m_spf * m_bps, fs::Use::Map, -1);
+    mark(rootOff(), quint64(m_rootSectors) * m_bps, fs::Use::Directory, -1);
+    QVector<bool> reached(int(maxCluster()) + 1, false);
+    struct Deleted { quint32 cluster, size; bool dir; fs::Path path; QString label; };
+    QVector<Deleted> deleted;
+    walkDirs([&](quint32 dir, const fs::Path &path, const QVector<Region> &, const QByteArray &data) {
+        if (dir != 0) {
+            const int owner = sink->owner(path);
+            QVector<quint32> ch;
+            QString e;
+            if (chain(dir, &ch, &e))
+                for (quint32 c : ch) { reached[int(c)] = true; mark(clusterOff(c), clusterBytes(), fs::Use::Directory, owner); }
+        }
+        for (int i = 0; i + 32 <= data.size(); i += 32) {
+            const char *p = data.constData() + i;
+            const quint8 first = quint8(p[0]);
+            if (first == 0) break;
+            if ((p[11] & 0x0F) == 0x0F || (p[11] & 0x08)) continue;
+            DEntry d = parseEntry(p);
+            if (first == 0xE5) {                     // its first character is gone: shown as '?'
+                QByteArray b(p, 8);
+                b[0] = '?';
+                const QString base = QString::fromLatin1(b).trimmed(), ext = QString::fromLatin1(p + 8, 3).trimmed();
+                const QString name = ext.isEmpty() ? base : base + "." + ext;
+                if (d.cluster >= 2) deleted.append(Deleted{d.cluster, d.size, d.isDir(), path.child(name), name + " (deleted)"});
+                continue;
+            }
+            if (d.isDir() || d.cluster < 2) continue;             // directories are marked when walked
+            const int owner = sink->owner(path.child(d.name));
+            QVector<quint32> ch;
+            QString e;
+            if (!chain(d.cluster, &ch, &e)) continue;
+            for (quint32 c : ch) { reached[int(c)] = true; mark(clusterOff(c), clusterBytes(), fs::Use::File, owner); }
+        }
+    });
+    for (quint32 c = 2; c <= maxCluster(); ++c) {
+        const quint32 v = fatGet(c);
+        if (v == 0) sink->markFree(*m_lin, base + qint64(clusterOff(c)), clusterBytes(), {}, -1, qint64(clusterOff(c) / m_bps), int(m_bps));
+        else if (isBad(v)) mark(clusterOff(c), clusterBytes(), fs::Use::System, -1);
+        else if (!reached[int(c)]) mark(clusterOff(c), clusterBytes(), fs::Use::Lost, -1);
+    }
+    for (const Deleted &d : deleted) {
+        const quint32 n = d.dir ? 1 : qMax<quint32>(1, (d.size + clusterBytes() - 1) / clusterBytes());
+        int owner = -1;
+        for (quint32 c = d.cluster; c < d.cluster + n && c <= maxCluster() && fatGet(c) == 0; ++c) {
+            if (owner < 0) owner = sink->owner(d.path, d.label, true);
+            sink->markFree(*m_lin, base + qint64(clusterOff(c)), clusterBytes(), {}, owner, qint64(clusterOff(c) / m_bps), int(m_bps));
+        }
+    }
+}
+
+bool Volume::eraseDeleted(int *entries, QString *err) {
+    if (!canWrite(err)) return false;
+    bool ok = true;
+    QString first;
+    walkDirs([&](quint32, const fs::Path &, const QVector<Region> &rg, const QByteArray &data) {
+        if (!ok) return;
+        const int count = data.size() / 32;
+        int end = count, last = -1;
+        for (int i = 0; i < count; ++i) {
+            const quint8 f = quint8(data[i * 32]);
+            if (f == 0) { end = i; break; }
+            if (f != 0xE5) last = i;
+        }
+        for (int i = 0; i < count; ++i) {
+            const QByteArray cur = data.mid(i * 32, 32);
+            QByteArray want(32, 0);
+            if (i < end && quint8(cur[0]) != 0xE5) continue;         // a live entry
+            if (i < last) want[0] = char(0xE5);                       // a deleted one before a live entry stays deleted
+            if (cur == want) continue;
+            if (!wr(slotOffset(rg, i), want, &first)) { ok = false; return; }
+            ++*entries;
+        }
+    });
+    if (!ok) *err = first;
+    return ok;
 }
 
 } // namespace fat

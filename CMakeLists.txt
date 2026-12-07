@@ -64,10 +64,12 @@ add_library(diskwrangler-fs STATIC
     diskwrangler/fs/detection.cpp
     diskwrangler/fs/disc.cpp
     diskwrangler/fs/presets.cpp
+    diskwrangler/fs/usage.cpp
     diskwrangler/fs/volume.cpp
     diskwrangler/fs/detection.h
     diskwrangler/fs/disc.h
     diskwrangler/fs/presets.h
+    diskwrangler/fs/usage.h
     diskwrangler/fs/volume.h)
 add_library(DiskWrangler::Fs ALIAS diskwrangler-fs)
 target_include_directories(diskwrangler-fs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -127,6 +129,7 @@ add_library(diskwrangler-core STATIC
     diskwrangler/app/handoff.cpp
     diskwrangler/text/textviews.cpp
     diskwrangler/text/viewers.cpp
+    diskwrangler/ui/discmap.cpp
     diskwrangler/ui/discwindow.cpp
     diskwrangler/ui/dragoutmime.cpp
     diskwrangler/ui/handoffdialog.cpp
@@ -144,6 +147,7 @@ add_library(diskwrangler-core STATIC
     diskwrangler/text/textviews.h
     diskwrangler/text/viewers.h
     diskwrangler/ui/buttonbar.h
+    diskwrangler/ui/discmap.h
     diskwrangler/ui/discwindow.h
     diskwrangler/ui/dragoutmime.h
     diskwrangler/ui/handoffdialog.h
@@ -185,6 +189,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     if(Python3_FOUND)
         add_test(NAME tapecheck COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tape_check.py $<TARGET_FILE:tapetest>)
     endif()
+    add_executable(usagetest tests/usagetest.cpp)
+    target_link_libraries(usagetest DiskWrangler::Dfs DiskWrangler::Fat)
+    add_test(NAME usagetest COMMAND usagetest)
     add_executable(clitest tests/clitest.cpp)
     target_link_libraries(clitest DiskWrangler::Cli DiskWrangler::Fat)
     add_test(NAME clitest COMMAND clitest)
@@ -194,4 +201,5 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         add_test(NAME ${t} COMMAND ${t})
         set_tests_properties(${t} PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
     endforeach()
+    target_link_libraries(uitest DiskWrangler::Fat)
 endif()

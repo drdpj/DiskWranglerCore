@@ -70,6 +70,10 @@ public:
     bool setVolumeAttrs(const fs::AttrValues &a, QString *err) override;
     fs::Report check() const override { return m_d->check(); }
     bool reload(QString *err) override { return m_d->reload(err); }
+    // The disc map: the catalogue, the files, free space (Disc::usage); clearing erases the catalogue's slack.
+    bool hasUsage() const override { return true; }
+    bool usage(fs::UsageSink *sink, QString *err) const override;
+    bool eraseDeleted(fs::WipeResult *result, QString *err) override;
 
     // retro-files "acorn": load and exec as 8 hex digits (FFFFxxxx for the I/O processor), access "L" or "WR"
     QMap<QString, QJsonObject> toRetro(const fs::Entry &e) const override;

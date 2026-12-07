@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
     printf("usage, version, new\n");
     {
         Run r = dwcli({"--version"});
-        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.6.1)"), "--version: " + QString(r.out.trimmed()));
+        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.7.0)"), "--version: " + QString(r.out.trimmed()));
         r = dwcli({"rm", "--help"});
         CHECK(r.exit == 0 && r.out.startsWith("usage: clitest rm IMAGE PATH...") && r.out.contains("\noptions: -r, --recursive  --force\n"),
               "rm --help lists its options: " + QString(r.out));
@@ -572,6 +572,64 @@ int main(int argc, char **argv) {
               "a change to a disc with errors: exit 4 and nothing written: " + msg(r));
         r = dwcli({"ls", bad});
         CHECK(r.exit == 0 && !QString::fromUtf8(r.out).section('\n', 0, 0).endsWith(", read-only"), "a read command still works, and the disc isn't called read-only");
+    }
+
+    printf("map and wipe\n");
+    {
+        auto msg = [](const Run &r) { return r.json["error"].toObject()["message"].toString(); };
+        const QString m = d + "/map.img";
+        dwcli({"new", m, "--format=pc720"});
+        QDir().mkpath(d + "/mw");
+        spit(d + "/mw/keep.txt", QByteArray(3000, 'k'));
+        spit(d + "/mw/gone.txt", QByteArray(2500, 'g'));
+        dwcli({"put", m, d + "/mw/gone.txt", d + "/mw/keep.txt", "/"});
+        Run r = dwcli({"rm", m, "/GONE.TXT"});
+        CHECK(r.exit == 0, "a file put and deleted");
+        r = dwcli({"--json", "map", m});
+        const QJsonObject res = r.json["result"].toObject();
+        const QJsonArray tracks = res["tracks"].toArray();
+        QString all;
+        for (const QJsonValue &t : tracks) all += t.toObject()["use"].toString();
+        bool deletedOwner = false, keepOwner = false;
+        for (const QJsonValue &o : res["owners"].toArray()) {
+            deletedOwner = deletedOwner || (o.toObject()["deleted"].toBool() && o.toObject()["path"].toString() == "/?ONE.TXT");
+            keepOwner = keepOwner || o.toObject()["path"].toString() == "/KEEP.TXT";
+        }
+        CHECK(r.exit == 0 && res["synthetic"].toBool() && tracks.size() == 180 && tracks[0].toObject()["size"].toInt() == 256 &&
+                  all.size() == 2880, QString("map --json: a raw file with no layout, drawn as 180 tracks of 16 (%1 tracks)").arg(tracks.size()));
+        CHECK(all.startsWith("BB") && all.contains('M') && all.contains('D') && all.count('#') == 12 && all.count('x') == 12 && keepOwner && deletedOwner,
+              "boot sector, FATs, root, KEEP.TXT's 12 sectors, ?ONE.TXT's 12 deleted ones");
+        CHECK(res["totals"].toObject()["file"].toObject()["sectors"].toInt() == 12 && res["units"].toArray()[0].toObject()["unit"] == "sector", "totals and units");
+        r = dwcli({"map", m});
+        CHECK(r.exit == 0 && r.out.contains("(the image has no tracks of its own: drawn as tracks of 16 sectors)") &&
+                  r.out.contains("\n  0/0  BB") && r.out.contains("# file") && r.out.contains("deleted file: 12 sector(s), 3072 bytes"),
+              "map: the grid, the legend, the totals: " + QString(r.out.left(300)));
+        const QByteArray before = digest(m);
+        r = dwcli({"--json", "--dry-run", "wipe", m});
+        const int dry = r.json["result"].toObject()["sectors"].toInt();
+        CHECK(r.exit == 0 && !r.json["saved"].toBool() && digest(m) == before && dry > 0 && r.json["result"].toObject()["entries"].toInt() == 1,
+              QString("wipe --dry-run: %1 sectors, 1 entry, nothing written").arg(dry));
+        r = dwcli({"wipe", m, "--fill=zz"});
+        CHECK(r.exit == 2 && r.err.contains("--fill is a byte in hex"), "--fill=zz: exit 2");
+        r = dwcli({"--json", "wipe", m, "--fill=0xE5"});
+        CHECK(r.exit == 0 && r.json["saved"].toBool() && r.json["result"].toObject()["sectors"].toInt() == dry &&
+                  r.json["result"].toObject()["fill"] == "E5" && r.json["changes"].toArray().size() == 1, "wipe: saved, as the dry run said");
+        r = dwcli({"--json", "map", m});
+        all.clear();
+        for (const QJsonValue &t : r.json["result"].toObject()["tracks"].toArray()) all += t.toObject()["use"].toString();
+        CHECK(!all.contains('x') && !all.contains('o') && all.count('#') == 12, "the map afterwards: no deleted file, no old data, KEEP.TXT as it was");
+        QDir().mkpath(d + "/mwout");
+        r = dwcli({"get", m, "/KEEP.TXT", d + "/mwout"});
+        CHECK(r.exit == 0 && slurp(d + "/mwout/KEEP.TXT") == QByteArray(3000, 'k'), "KEEP.TXT reads the same");
+        r = dwcli({"--json", "wipe", m});
+        CHECK(r.exit == 0 && !r.json["saved"].toBool() && r.json["result"].toObject()["sectors"].toInt() == 0 &&
+                  r.json["result"].toObject()["entries"].toInt() == 0, "a second wipe: nothing to do, nothing saved");
+        r = dwcli({"wipe", m, "--fill=00", "--keep-deleted"});
+        CHECK(r.exit == 0 && r.out.startsWith(QString("%1 sector(s) filled with 00").arg(dry).toUtf8()), "wipe --fill=00: " + QString(r.out));
+        const QString ro = d + "/map.ro.img";
+        QFile::copy(m, ro);
+        r = dwcli({"--json", "wipe", ro});
+        CHECK(r.exit == 6 && msg(r).startsWith("nothing on the disc can be cleared (DOS: reason of the volume)"), "a read-only volume: exit 6: " + msg(r));
     }
 
     printf(failures ? "\n%d FAILED\n" : "\nall ok\n", failures);

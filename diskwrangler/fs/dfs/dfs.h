@@ -173,6 +173,15 @@ public:
 
     Report check();     // reads the staged state
 
+    // The disc map (fs/usage.h): the catalogue sectors, each file's sectors (owned by ownerOf(file), its index in
+    // files()), and the free sectors up to the catalogue's size (or the side's, if that is smaller), each counted by
+    // its sector number on this side. Sectors past the catalogue's size are left to nobody.
+    void usage(fs::UsageSink *sink, const std::function<int(int file)> &ownerOf) const;
+    // The catalogue's slack: the slots after its file count (sector 1 byte 5, and sector 3's on a Watford disc) still
+    // holding a deleted file's old entry, as DFS leaves them. Zeroes them, writing only a catalogue that changes;
+    // *entries counts the slots that held anything. The catalogue is not otherwise rewritten (no cycle number).
+    bool eraseSlack(int *entries, QString *err);
+
 private:
     quint32 phys(quint32 n) const;
     bool rd(quint32 n, quint32 count, QByteArray *out, QString *err) const;

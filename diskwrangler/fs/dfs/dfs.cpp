@@ -18,6 +18,7 @@
 #include "dfs.h"
 
 #include <diskwrangler/fs/presets.h>
+#include <diskwrangler/fs/usage.h>
 
 #include <algorithm>
 #include <cstring>
@@ -637,6 +638,50 @@ void addPresets(fs::PresetRegistry &r) {
         p.extra["atom"] = l.atom;
         r.add(p);
     }
+}
+
+// ----------------------------------------------------------------- the disc map
+
+void Disc::usage(fs::UsageSink *sink, const std::function<int(int)> &ownerOf) const {
+    if (!m_lin) return;
+    const quint32 side = m_lay.sectorsPerSide ? m_lay.sectorsPerSide : m_len / SectorSize;
+    const quint32 top = qMin(m_sectors, side);
+    QVector<bool> used(int(side), false);
+    auto mark = [&](quint32 n, fs::Use u, int owner) {
+        if (n >= side) return;
+        used[int(n)] = true;
+        sink->mark(*m_lin, qint64(phys(n)) * SectorSize, SectorSize, u, owner, n, SectorSize);
+    };
+    for (quint32 n = 0; n < firstData(); ++n) mark(n, fs::Use::Directory, -1);
+    for (int i = 0; i < m_files.size(); ++i) {
+        const File &f = m_files[i];
+        const int owner = ownerOf ? ownerOf(i) : -1;
+        for (quint32 k = 0; k < f.sectors(); ++k) mark(f.start + k, fs::Use::File, owner);
+    }
+    for (quint32 n = firstData(); n < top; ++n)
+        if (!used[int(n)]) sink->markFree(*m_lin, qint64(phys(n)) * SectorSize, SectorSize, {}, -1, n, SectorSize);
+}
+
+bool Disc::eraseSlack(int *entries, QString *err) {
+    if (!canWrite(err)) return false;
+    auto one = [&](quint32 first) {
+        QByteArray c;
+        if (!rd(first, 2, &c, err)) return false;
+        const int count = qMin(int(quint8(c[SectorSize + 5])) / 8, MaxFiles);
+        QByteArray w = c;
+        for (int slot = count; slot < MaxFiles; ++slot) {
+            const int a = 8 + slot * 8, b = SectorSize + 8 + slot * 8;
+            bool any = false;
+            for (int i = 0; i < 8; ++i) {
+                any = any || c[a + i] || c[b + i];
+                w[a + i] = 0;
+                w[b + i] = 0;
+            }
+            if (any) ++*entries;
+        }
+        return w == c || wr(first, w, err);
+    };
+    return one(0) && (!m_watford || one(2));
 }
 
 } // namespace dfs

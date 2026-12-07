@@ -111,6 +111,9 @@ struct VolumeInfo {
     int entriesFree = -1;                // directory slots left, -1 = not meaningful
 };
 
+class UsageSink;                         // usage.h: the disc map
+struct WipeResult;
+
 // The result of a check: errors make a volume read-only and veto a save; warnings and info are shown.
 struct Report {
     QStringList errors, warnings, info;
@@ -182,6 +185,20 @@ public:
     // reload() gives exactly the state the change left in memory, as that is what a later failed transaction falls
     // back to.
     virtual bool reload(QString *err) = 0;
+
+    // The disc map (usage.h, docs/design.md "Disc map"). usage: report what each sector of the volume holds into
+    // sink: the system areas, directories and maps, every file's sectors (owned by it), free space (with the bytes a
+    // wipe must leave in each free sector), and the sectors deleted files' entries still point at, where nothing has
+    // reused them. Default: false, "no disc map for <FS>". hasUsage says whether it is there at all.
+    virtual bool hasUsage() const { return false; }
+    virtual bool usage(UsageSink *sink, QString *err) const;
+    // Clearing unused space: erase the directory entries of deleted files, so nothing of them remains but what the
+    // filesystem needs to step over them. A deleted entry after the last live one of its directory becomes never used
+    // (the filesystem's own pattern); one before a live entry keeps its deleted mark and has the rest of its bytes
+    // cleared, as a filesystem whose search stops at a never-used slot (FLEX, FAT) would otherwise lose the files
+    // after it. Directory slack (DFS's slots beyond the file count) is cleared too. Writes only bytes that change, and
+    // counts the entries in result->entries. Free space itself is filled by Disc::wipe, not here. Default: nothing.
+    virtual bool eraseDeleted(WipeResult *result, QString *err) { Q_UNUSED(result); Q_UNUSED(err); return true; }
 
     // retro-files. toRetro: an entry's attributes as the document's families; fromRetro: the attributes to give an
     // incoming item. By default each AttrSpec with a retroFamily maps its value straight to retroKey (booleans as

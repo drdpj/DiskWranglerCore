@@ -63,6 +63,9 @@ public:
     bool setVolumeAttrs(const fs::AttrValues &a, QString *err) override;
     fs::Report check() const override { return m_v->check(); }
     bool reload(QString *err) override { return m_v->reload(err); }
+    bool hasUsage() const override { return true; }
+    bool usage(fs::UsageSink *sink, QString *) const override { m_v->usage(sink); return true; }
+    bool eraseDeleted(fs::WipeResult *result, QString *err) override;
 
     static quint8 attrBits(const fs::AttrValues &a, quint8 base = 0);   // readonly/hidden/system/archive -> AttrR...
     static fs::AttrValues attrValues(quint8 bits);

@@ -25,6 +25,7 @@
 #include <QDateTime>
 #include <QSet>
 #include <QVector>
+#include <functional>
 
 #include <diskwrangler/device/linear.h>
 #include <diskwrangler/fs/volume.h>
@@ -118,6 +119,16 @@ public:
     Report check();     // reads the staged state
     quint32 lostClusters() const { return m_lost; }   // from the last check(): in use in the FAT but in no file
 
+    // The disc map (fs/usage.h): reserved sectors, the FATs, the directories, each file's clusters (owned by its path,
+    // as FsVolume names it), clusters in use that no file reaches (lost), free clusters, and the clusters a deleted
+    // entry (first byte E5) still points at: from its start cluster on, contiguous, as long as each is free (the
+    // usual guess, as the FAT chain is gone). Counted in the volume's own sectors.
+    void usage(fs::UsageSink *sink) const;
+    // Erases deleted entries in every directory, as Volume::eraseDeleted says: only the slots before the first never-
+    // used (00) one count, as DOS's search stops there; a deleted slot before the last live entry keeps its E5 with
+    // the other 31 bytes zeroed; any slot after the last live entry becomes all zeros. *entries: slots changed.
+    bool eraseDeleted(int *entries, QString *err);
+
     static bool validName(const QString &name, QString *why);
     static QString fromHost(const QString &hostName, bool directory = false);   // -> valid 8.3 name
 
@@ -140,6 +151,9 @@ private:
     quint64 rootOff() const { return quint64(m_res + m_nfats * m_spf) * m_bps; }
 
     bool chain(quint32 start, QVector<quint32> *out, QString *err) const;
+    // Every directory that can be reached from the root, the root first: its cluster (0 the root), path, regions and
+    // bytes. A directory that loops or can't be read is skipped.
+    void walkDirs(const std::function<void(quint32, const fs::Path &, const QVector<Region> &, const QByteArray &)> &f) const;
     bool alloc(quint32 n, QVector<quint32> *out);
     bool freeChain(quint32 start, QString *err);
     bool writeChain(const QVector<quint32> &ch, const QByteArray &data, QString *err);

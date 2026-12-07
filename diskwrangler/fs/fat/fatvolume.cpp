@@ -17,6 +17,8 @@
  */
 #include "fatvolume.h"
 
+#include <diskwrangler/fs/usage.h>
+
 namespace dw {
 namespace fat {
 
@@ -189,6 +191,8 @@ bool FsVolume::setVolumeAttrs(const fs::AttrValues &a, QString *err) {
     }
     return true;
 }
+
+bool FsVolume::eraseDeleted(fs::WipeResult *result, QString *err) { return m_v->eraseDeleted(&result->entries, err); }
 
 } // namespace fat
 } // namespace dw

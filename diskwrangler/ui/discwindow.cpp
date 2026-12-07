@@ -35,6 +35,7 @@
 
 #include <diskwrangler/app/appsettings.h>
 #include <diskwrangler/app/handoff.h>
+#include <diskwrangler/ui/discmap.h>
 #include <diskwrangler/ui/handoffdialog.h>
 #include <diskwrangler/xfer/mime.h>
 
@@ -99,6 +100,7 @@ void DiscWindow::setupKit() {
         {Act::Copy, &DiscWindow::copySelected}, {Act::Paste, &DiscWindow::paste}, {Act::Rename, &DiscWindow::renameSelected},
         {Act::Properties, &DiscWindow::editProperties}, {Act::Delete, &DiscWindow::deleteSelected},
         {Act::NewDirectory, &DiscWindow::newDirectory},
+        {Act::DiscMap, &DiscWindow::showDiscMap}, {Act::ClearUnused, &DiscWindow::clearUnused},
     };
     auto make = [this](Act a) -> QAction * {
         const ActionSpec s = actionSpec(a);
@@ -346,12 +348,128 @@ void DiscWindow::updateActions() {
     set(Act::Copy, files);
     set(Act::Paste, w);
     set(Act::View, have && oneFile);
+    set(Act::DiscMap, discMapAvailable(false));
+    set(Act::ClearUnused, discMapAvailable(true));
+    if (m_mapWin) m_mapWin->setClearEnabled(discMapAvailable(true));
 }
 
 void DiscWindow::updateUi() {
     updateActions();
     setWindowTitle(title());
     presentStatus(statusVariants());
+    updateDiscMap();
+}
+
+// ------------------------------------------------------------------------------------------- the disc map
+
+bool DiscWindow::discMapAvailable(bool forWriting) const {
+    const app::Document *d = document();
+    if (!d || !d->isOpen() || !d->disc().container()) return false;
+    for (int m = 0; m < d->disc().mounts().size(); ++m) {
+        const fs::Volume *v = d->disc().volume(m);
+        if (v && v->hasUsage() && (!forWriting || writable(m))) return true;
+    }
+    return false;
+}
+
+void DiscWindow::showDiscMap() {
+    if (!m_mapWin) {
+        m_mapWin = new DiscMapWindow(this, QString());
+        m_mapWin->setAttribute(Qt::WA_DeleteOnClose);
+        connect(m_mapWin, &DiscMapWindow::clearRequested, this, &DiscWindow::clearUnused);
+        connect(m_mapWin, &DiscMapWindow::ownerClicked, this, [this](int o) {
+            if (!m_mapWin || o < 0 || o >= m_mapWin->map().owners.size()) return;
+            const fs::UsageOwner &w = m_mapWin->map().owners[o];
+            if (!w.deleted) selectItem(w.mount, w.path);
+        });
+        m_mapStamp.valid = false;
+    }
+    updateDiscMap();
+    m_mapWin->show();
+    m_mapWin->raise();
+    m_mapWin->activateWindow();
+}
+
+void DiscWindow::updateDiscMap() {
+    if (!m_mapWin) return;
+    const app::Document *d = document();
+    MapStamp now;
+    if (d && d->isOpen() && d->disc().container()) {
+        const device::Container *c = d->disc().container();
+        now.container = c;
+        now.path = c->path();
+        now.kind = int(c->kind());
+        now.mounts = d->disc().mounts().size();
+        now.layout = c->rawLayout();
+        now.staged = c->snapshot();
+        now.valid = true;
+    }
+    const bool same = m_mapStamp.valid && now.valid && now.container == m_mapStamp.container && now.path == m_mapStamp.path &&
+                      now.kind == m_mapStamp.kind && now.mounts == m_mapStamp.mounts && now.layout.sameShape(m_mapStamp.layout) &&
+                      now.staged == m_mapStamp.staged;
+    if (!same) {
+        m_mapWin->setWindowTitle("Disc map - " + (now.valid ? documentName() : QString("no disc")));
+        QStringList names;
+        if (now.valid) {
+            for (int m = 0; m < d->disc().mounts().size(); ++m) names << d->mountTitle(m);
+            m_mapWin->rebuild(d->disc(), names);
+        } else {
+            m_mapWin->clear("No disc.");
+        }
+        m_mapStamp = now;
+    }
+    QSet<int> lit;
+    const QVector<Item> sel = selectedFiles();
+    const fs::UsageMap &map = m_mapWin->map();
+    for (int o = 0; o < map.owners.size(); ++o)
+        if (!map.owners[o].deleted && sel.contains(Item(map.owners[o].mount, map.owners[o].path))) lit.insert(o);
+    m_mapWin->setHighlight(lit);
+}
+
+bool DiscWindow::selectItem(int mount, const fs::Path &path) {
+    for (int i = 0; i < m_panes.size(); ++i) {
+        VolumePane *p = m_panes[i];
+        if (!p->mounts().contains(mount)) continue;
+        QTreeWidgetItem *row = p->findRow(mount, path);
+        if (!row) return false;
+        if (m_tabs && m_tabs->indexOf(p) >= 0) m_tabs->setCurrentWidget(p);
+        for (QTreeWidgetItem *up = row->parent(); up; up = up->parent()) up->setExpanded(true);
+        p->clearSelection();
+        p->setCurrentItem(row);
+        row->setSelected(true);
+        p->scrollToItem(row);
+        return true;
+    }
+    return false;
+}
+
+bool DiscWindow::clearUnusedSpace(const fs::WipeOptions &o, fs::WipeResult *result, QString *err) {
+    app::Document *d = document();
+    if (!d || !d->isOpen()) { *err = "no disc"; return false; }
+    auto can = [this](int m, QString *why) { *why = readOnlyReason(m); return why->isEmpty(); };
+    if (!d->disc().wipe(o, result, err, false, can)) return false;
+    QVector<int> all;
+    for (int m = 0; m < d->disc().mounts().size(); ++m) all << m;
+    refreshChanged(all);
+    return true;
+}
+
+void DiscWindow::clearUnused() {
+    app::Document *d = document();
+    if (!d || !d->isOpen() || !discMapAvailable(true)) return;
+    fs::WipeOptions o;
+    if (!autoAnswer) {
+        WipeDialog dlg(m_mapWin && m_mapWin->isActiveWindow() ? static_cast<QWidget *>(m_mapWin) : this, &d->disc(),
+                       [this](int m, QString *why) { *why = readOnlyReason(m); return why->isEmpty(); });
+        if (dlg.exec() != QDialog::Accepted) return;
+        o = dlg.options();
+    }
+    fs::WipeResult r;
+    QString err;
+    if (!clearUnusedSpace(o, &r, &err)) { message("Clear unused space", "Nothing was changed: " + err); return; }
+    showMessage(QString("Cleared unused space: %1 sector(s) filled with %2, %3 deleted entr%4 erased")
+                    .arg(r.sectors).arg(QString("%1").arg(o.fill, 2, 16, QChar('0')).toUpper()).arg(r.entries)
+                    .arg(r.entries == 1 ? "y" : "ies"));
 }
 
 void DiscWindow::presentStatus(const QStringList &variants) { statusBar()->showMessage(variants.value(0)); }

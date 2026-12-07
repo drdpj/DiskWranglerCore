@@ -60,6 +60,8 @@ levels, and `/` is an ordinary character in an ADFS name), `A.PROG` on DFS, `/GA
 | `convert IMAGE [OUT]` | Write the image to another container, or change its side order in place (`--track0` as for `new`) |
 | `copy SRC DEST PATH...` | Copy between images (or inside one), mapping names like drag and drop |
 | `script IMAGE [FILE]` | Run many commands on one image with one save; `-` or no file reads stdin |
+| `map IMAGE` | What every sector holds: one line per track, one character per sector (core v1.7.0; below) |
+| `wipe IMAGE [--fill=BYTE] [--keep-deleted]` | Clear unused space: fill free sectors, erase deleted files' entries (core v1.7.0; below) |
 
 Options of the transfer commands: `--replace` and `--skip` (what to do when a name exists: neither means exit 5),
 `--letters=dirs|flatten` (DFS items arriving on ADFS), `--force` (replace a locked or read-only file),
@@ -76,6 +78,31 @@ format's `id`, which is what `--format` takes. `--stamps` (no value) makes a CP/
 `--label=TEXT` needs it. `--separate-sides` makes a double-sided disc with a separate CP/M disc on each side, for a
 format that exists so (`rm-sd`, `rm-dd`, `rm-qd`: `new --list --json` says `separateSidesOk`). `get --user-folders=auto` makes `userN` folders only when the items come from more than one
 user area; `put` reads `user0`..`user15` folders as user areas.
+
+### `map` and `wipe` (core v1.7.0)
+
+`map` lays the disc out as the container has it, one line per track (`cylinder/head`), one character per sector in
+the order of their IDs: `#` a file, `D` a directory (catalogue, SIR), `M` a map (free space map, FAT), `B` boot or
+system sectors, `!` in use but no file owns it, `.` free and blank (every byte the same), `o` free but holding old
+data, `x` free but still holding a deleted file's data as its old entry says, `-` outside every filesystem, `?`
+unreadable (missing, a CRC error, or past the end of the file). Then the legend and the totals. A raw file the program
+gives no tracks is drawn as the program says (Acorn: its disc's tracks), or else in tracks of 16 sectors of 256
+bytes, and the first line says so. Several volumes on one disc show in one map: each reports its own sectors; a
+volume inside a file of another (the DOS Plus partition in `$.DOS.DRIVE_C`) replaces that file's sectors; otherwise a
+sector some volume uses is never shown free (`docs/design.md`, "Disc map"). `--json`: `tracks` (each `cyl`, `head`,
+`ids`, `size` or `sizes`, `use` as the letters, `owner` and `unit` per sector: an index into `owners`, and the
+volume's own number for the sector, `-1` for none), `owners` (`vol`, `path` as the volume writes it, `deleted`,
+`label`), `totals` by kind (`file`, `directory`, `map`, `system`, `lost`, `free`, `freeData`, `deleted`, `outside`,
+`unreadable`: `sectors` and `bytes`), `units`, `notes`, `conflicts` (sectors two files claim), `synthetic`.
+
+`wipe` fills every sector the map calls free (`.`, `o`, `x`) with `--fill` (hex, `E5` by default; `0x`, `$` and `&` in
+front are allowed), apart from the bytes a filesystem keeps in its free sectors (FLEX's links), and erases deleted
+files' directory entries (not with `--keep-deleted`): an entry after the last live one in its directory becomes never
+used, one before a live entry keeps its deleted mark with the rest of its bytes cleared (DOS and FLEX stop looking at
+the first never-used entry). Only sectors whose bytes change are written; nothing to change is no save. Every volume
+that can be changed is cleared (`--vol` names one); one that can't (read-only, with errors, or with no map) is left
+alone, with a warning; none at all is exit 6. The result: `fill`, `sectors`, `bytes` (changed), `entries`,
+`skipped`. Deleted files can't be recovered afterwards.
 
 ### Text output
 
