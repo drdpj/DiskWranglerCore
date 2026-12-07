@@ -348,13 +348,14 @@ void DiscWindow::updateActions() {
     set(Act::Copy, files);
     set(Act::Paste, w);
     set(Act::View, have && oneFile);
-    set(Act::DiscMap, discMapAvailable(false));
-    set(Act::ClearUnused, discMapAvailable(true));
-    if (m_mapWin) m_mapWin->setClearEnabled(discMapAvailable(true));
 }
 
 void DiscWindow::updateUi() {
     updateActions();
+    // the disc map's two, here, not in updateActions: a program that replaces that without calling it still gets them
+    for (Act a : {Act::DiscMap, Act::ClearUnused})
+        if (QAction *x = action(a)) x->setEnabled(discMapAvailable(a == Act::ClearUnused));
+    if (m_mapWin) m_mapWin->setClearEnabled(discMapAvailable(true));
     setWindowTitle(title());
     presentStatus(statusVariants());
     updateDiscMap();
