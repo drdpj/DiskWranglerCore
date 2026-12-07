@@ -73,6 +73,35 @@ int UsageMap::cellSize(int cell) const {
     return t < 0 ? 0 : tracks[t].sizes.value(cell - tracks[t].first);
 }
 
+QVector<UsageRun> UsageMap::runs() const {
+    QVector<UsageRun> out;
+    for (int i = 0; i < cells.size();) {
+        const UsageCell &x = cells[i];
+        const Use u = x.bad ? Use::Unreadable : x.use;
+        int j = i + 1;
+        while (j < cells.size()) {
+            const UsageCell &y = cells[j];
+            if ((y.bad ? Use::Unreadable : y.use) != u || y.owner != x.owner || y.mount != x.mount) break;
+            ++j;
+        }
+        UsageRun r;
+        r.first = i; r.count = j - i; r.use = u; r.owner = x.owner; r.mount = x.mount;
+        r.unit = x.unit; r.lastUnit = cells[j - 1].unit;
+        out.append(r);
+        i = j;
+    }
+    return out;
+}
+
+int UsageMap::runOf(const QVector<UsageRun> &runs, int cell) const {
+    int lo = 0, hi = runs.size() - 1;
+    while (lo <= hi) {
+        const int mid = (lo + hi) / 2;
+        if (runs[mid].first <= cell) lo = mid + 1; else hi = mid - 1;
+    }
+    return hi >= 0 && cell < runs[hi].first + runs[hi].count ? hi : -1;
+}
+
 QVector<UsageMap::Total> UsageMap::totals() const {
     QVector<Total> t(int(Use::Unreadable) + 1);
     for (const UsageTrack &tr : tracks)

@@ -39,8 +39,10 @@ class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QTreeWidget;
 class QPushButton;
 class QScrollArea;
+class QSplitter;
 
 namespace dw {
 namespace ui {
@@ -59,6 +61,7 @@ public:
     int current() const { return m_current; }
     int rows() const { return m_rows.size(); }
     int pitch() const { return m_pitchX; }
+    int stripWidth() const { return m_strip ? m_stripWidth : 0; }   // strip mode: cells to a row (0: not a strip)
     static QColor colour(fs::Use u);
     // What a cell is, as its tooltip says it.
     QString describe(int cell) const;
@@ -95,6 +98,7 @@ private:
     int m_labelWidth = 0, m_widest = 0;
     int m_pitchX = 12, m_pitchY = 12;
     int m_current = -1;
+    int m_stripWidth = 64;                   // strip mode: cells to a row, as many as the width takes
 };
 
 class DiscMapWindow : public QWidget {
@@ -113,6 +117,11 @@ public:
     void showCell(int cell);
     QString detailText() const;              // what the panel says of it
     QString hexText() const;                 // its bytes as the panel shows them
+    // A disc drawn as runs (more than DiscMapGrid::MaxCells sectors) also lists its runs under the strip: one row per
+    // stretch of one kind, owner and volume (fs::UsageMap::runs). A row clicked shows its first sector; a cell clicked
+    // selects its row. nullptr-free: hidden for a smaller disc.
+    QTreeWidget *runsList() const { return m_runsList; }
+    const QVector<fs::UsageRun> &runs() const { return m_runs; }
 
 signals:
     void ownerClicked(int owner);
@@ -128,6 +137,11 @@ private:
     QScrollArea *m_scroll;
     QLabel *m_notes, *m_legend, *m_info;
     QPlainTextEdit *m_hex;
+    QTreeWidget *m_runsList;
+    QSplitter *m_vsplit;
+    QVector<fs::UsageRun> m_runs;
+    void fillRuns();
+    void selectRunOf(int cell);
     QPushButton *m_clear;
 };
 

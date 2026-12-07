@@ -283,7 +283,9 @@ Two deliberate gaps:
   `ui/discmap.h`, rebuilt at `updateUi` whenever the container's staging, path, kind, layout or mounts differ from what
   it was drawn from; the cells stretched to its width; the selected files' cells picked out; a click selects the file
   and shows the sector beside the grid, where it is, what it holds, who owns it and its bytes in hex, the arrow keys
-  moving on: owner, 7 Dec 2026) and `Act::ClearUnused` (the
+  moving on: owner, 7 Dec 2026; a disc of more than 20,000 sectors drawn as a strip of runs as wide as the window, with
+  the list of its runs under it, `UsageMap::runs`, a row and its sectors selecting each other: owner, "an RLE type map
+  is more appropriate for things like hard disks"; `map` gives the same runs as text and JSON) and `Act::ClearUnused` (the
   dialog: fill byte, E5 to start with, and deleted entries, on by default). A program shows them by giving their
   texts in `actionSpec`.
 

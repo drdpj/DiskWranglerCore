@@ -93,6 +93,14 @@ struct UsageCell {
 // The ranges [first, second) of a sector's bytes that a wipe leaves as they are (FLEX's links, UniFLEX's free list).
 typedef QVector<QPair<int, int>> KeepRanges;
 
+// A stretch of cells next to each other (in the map's order: track by track) of one kind, one owner and one mount.
+struct UsageRun {
+    int first = 0, count = 0;
+    Use use = Use::Outside;             // Unreadable for a bad cell
+    int owner = -1, mount = -1;
+    qint64 unit = -1, lastUnit = -1;    // the volume's numbers of its first and last cells
+};
+
 class UsageMap {
 public:
     QVector<UsageTrack> tracks;
@@ -108,6 +116,8 @@ public:
     struct Total { int sectors = 0; qint64 bytes = 0; };
     QVector<Total> totals() const;      // by Use, indexed int(Use)
     int cellSize(int cell) const;
+    QVector<UsageRun> runs() const;     // the whole map as runs (map --runs, the window's list for a hard disc)
+    int runOf(const QVector<UsageRun> &runs, int cell) const;   // the run holding a cell, -1 if none
 };
 
 // What a volume fills in Volume::usage. Marks name sectors of the volume's own disc by bytes of a Linear (any slice

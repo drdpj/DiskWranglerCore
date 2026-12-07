@@ -1155,21 +1155,27 @@ static void sixcTests() {
 // A PC 720K FAT disc in a raw image made in memory (its own tracks: 80 cylinders, 2 heads, 9 sectors of 512).
 class FatDocument : public dw::app::Document {
 public:
-    FatDocument() {
+    // big: a 20 MB FAT16 disc (40960 sectors of 512, in tracks of 32), too many sectors to draw one by one
+    explicit FatDocument(bool big = false) {
         dw::device::RawLayout l;
-        l.seclen = 512; l.sectrk = 9; l.cyls = 80; l.heads = 2; l.firstId = 1;
+        l.seclen = 512; l.sectrk = big ? 32 : 9; l.cyls = big ? 1280 : 80; l.heads = big ? 1 : 2; l.firstId = 1;
         m_c.createBlank(dw::device::Kind::Raw, l, QString());
         m_lin = dw::device::Linear(&m_c);
-        QByteArray boot(512 * 14, 0);
-        const unsigned char bpb[] = {0xEB, 0x3C, 0x90, 'M', 'S', 'D', 'O', 'S', '5', '.', '0', 0x00, 0x02, 2, 1, 0, 2, 112, 0,
-                                     0xA0, 0x05, 0xF9, 3, 0, 9, 0, 2, 0};
-        boot.replace(0, int(sizeof(bpb)), QByteArray(reinterpret_cast<const char *>(bpb), int(sizeof(bpb))));
+        QByteArray boot(512 * (big ? 113 : 14), 0);
+        const unsigned char small[] = {0xEB, 0x3C, 0x90, 'M', 'S', 'D', 'O', 'S', '5', '.', '0', 0x00, 0x02, 2, 1, 0, 2, 112, 0,
+                                       0xA0, 0x05, 0xF9, 3, 0, 9, 0, 2, 0};
+        const unsigned char large[] = {0xEB, 0x3C, 0x90, 'M', 'S', 'D', 'O', 'S', '5', '.', '0', 0x00, 0x02, 4, 1, 0, 2, 0x00, 0x02,
+                                       0x00, 0xA0, 0xF8, 40, 0, 32, 0, 1, 0};
+        boot.replace(0, 28, QByteArray(reinterpret_cast<const char *>(big ? large : small), 28));
         boot[510] = char(0x55); boot[511] = char(0xAA);
-        for (int fat : {1, 4}) { boot[fat * 512] = char(0xF9); boot[fat * 512 + 1] = char(0xFF); boot[fat * 512 + 2] = char(0xFF); }
+        for (int fat : big ? QVector<int>{1, 41} : QVector<int>{1, 4}) {
+            boot[fat * 512] = char(big ? 0xF8 : 0xF9);
+            for (int k = 1; k < (big ? 4 : 3); ++k) boot[fat * 512 + k] = char(0xFF);
+        }
         QString err;
         m_lin.write(0, boot, &err);
         m_fat = std::make_shared<dw::fat::Volume>();
-        m_fat->attach(&m_lin, 0, 737280, &err);
+        m_fat->attach(&m_lin, 0, big ? 40960 * 512 : 737280, &err);
         m_disc.setContainer(&m_c);
         m_disc.addMount({"DOS", std::make_shared<dw::fat::FsVolume>(m_fat)});
     }
@@ -1313,7 +1319,49 @@ static void discMapTests() {
     m->close();
     QApplication::processEvents();
 
-    // a disc too big to draw a cell a sector: runs, 64 to a row
+    // a hard disc: the strip, and the list of its runs under it
+    {
+        FatDocument hd(true);
+        MapWindow hw(&hd);
+        fs::Volume *hv = hd.disc().volume(0);
+        CHECKQ(hd.disc().transact([&](QString *e) {
+                   return hv->write(fs::Path(), "ONE.BIN", QByteArray(9000, '1'), {}, QDateTime(), false, e) &&
+                          hv->write(fs::Path(), "TWO.BIN", QByteArray(5000, '2'), {}, QDateTime(), false, e) &&
+                          hv->write(fs::Path(), "THREE.BIN", QByteArray(7000, '3'), {}, QDateTime(), false, e) &&
+                          hv->remove(fs::Path({"TWO.BIN"}), e);
+               }, &err), "a 20 MB FAT16 disc, three files, one deleted: " + err);
+        hw.refresh();
+        hw.action(ui::DiscWindow::Act::DiscMap)->trigger();
+        ui::DiscMapWindow *hm = hw.discMapWindow();
+        CHECKQ(hm && hm->map().cells.size() == 40960 && hm->runsList()->isVisibleTo(hm), "40960 sectors: the runs listed");
+        if (hm) {
+            const QVector<fs::UsageRun> &runs = hm->runs();
+            int next = 0, two = -1, three = -1;
+            bool joined = true;
+            for (int r = 0; r < runs.size(); ++r) {
+                joined = joined && runs[r].first == next && (r == 0 || runs[r].use != runs[r - 1].use || runs[r].owner != runs[r - 1].owner);
+                next = runs[r].first + runs[r].count;
+                if (runs[r].use == fs::Use::Deleted) two = r;
+                if (runs[r].owner >= 0 && hm->map().owners[runs[r].owner].path == fs::Path({"THREE.BIN"})) three = r;
+            }
+            CHECKQ(joined && next == 40960 && hm->runsList()->topLevelItemCount() == runs.size() && two >= 0 && three >= 0 &&
+                       runs[two].count == 12 && runs[three].count == 16,
+                   QString("%1 runs, end to end: ?WO.BIN's 12 deleted sectors, THREE.BIN's 16").arg(runs.size()));
+            QTreeWidgetItem *row = hm->runsList()->topLevelItem(three);
+            CHECKQ(row && row->text(1) == "16" && row->text(2) == "file" && row->text(4) == "/THREE.BIN", "its row: " + (row ? row->text(0) + " " + row->text(4) : QString()));
+            hm->runsList()->setCurrentItem(row);
+            CHECKQ(hm->grid()->current() == runs[three].first && hm->detailText().contains("/THREE.BIN") && hm->hexText().startsWith("0000  33 33"),
+                   "a row clicked: its first sector shown");
+            hm->showCell(runs[two].first + 5);
+            CHECKQ(hm->runsList()->currentItem() == hm->runsList()->topLevelItem(two) && hm->runsList()->currentItem()->text(4).contains("WO.BIN (deleted)"),
+                   "a sector shown: its run's row selected");
+            CHECKQ(hm->map().runOf(runs, -1) == -1 && hm->map().runOf(runs, 40959) == runs.size() - 1 && hm->map().runOf(runs, 40960) == -1, "runOf at the ends");
+            hm->close();
+        }
+        QApplication::processEvents();
+    }
+
+    // a disc too big to draw a cell a sector: runs, as many to a row as the width takes
     fs::UsageMap big;
     fs::UsageTrack t;
     t.first = 0;
@@ -1322,8 +1370,16 @@ static void discMapTests() {
     big.cells[5].use = fs::Use::File;
     ui::DiscMapGrid g;
     g.setMap(&big, {"HD"}, {nullptr});
-    CHECKQ(g.rows() == (20000 + 63) / 64 && g.describe(4).startsWith("Sectors 4 to 5") && g.describe(4).contains("file: 1"),
-          QString("40000 sectors: %1 rows of runs of 2: %2").arg(g.rows()).arg(g.describe(4)));
+    g.show();
+    g.resize(700, 400);
+    QApplication::processEvents();
+    const int perRow = g.stripWidth();
+    CHECKQ(perRow >= 16 && perRow <= 700 / 14 && perRow > 640 / 14 - 8 && g.rows() == (20000 + perRow - 1) / perRow && g.describe(4).startsWith("Sectors 4 to 5") &&
+               g.describe(4).contains("file: 1"),
+           QString("40000 sectors, 700 pixels: %1 rows of %2 runs of 2: %3").arg(g.rows()).arg(perRow).arg(g.describe(4)));
+    g.resize(300, 400);
+    QApplication::processEvents();
+    CHECKQ(g.stripWidth() < perRow && g.rows() == (20000 + g.stripWidth() - 1) / g.stripWidth(), "narrower: shorter rows, more of them");
 }
 
 static void startupTests() {

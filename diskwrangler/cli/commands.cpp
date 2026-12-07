@@ -1351,15 +1351,10 @@ bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
             const fs::Volume *v = c.img->disc().volume(w.mount);
             return !w.label.isEmpty() ? w.label : v ? v->displayPath(w.path) : w.path.toString();
         };
-        for (int i = 0; i < map.cells.size();) {
+        for (const fs::UsageRun &run : map.runs()) {
+            const int i = run.first, j = run.first + run.count;
             const fs::UsageCell &x = map.cells[i];
-            const fs::Use u = x.bad ? fs::Use::Unreadable : x.use;
-            int j = i + 1;
-            while (j < map.cells.size()) {
-                const fs::UsageCell &y = map.cells[j];
-                if ((y.bad ? fs::Use::Unreadable : y.use) != u || y.owner != x.owner || y.mount != x.mount) break;
-                ++j;
-            }
+            const fs::Use u = run.use;
             const int t = map.trackOf(i), lt = map.trackOf(j - 1);
             const fs::UsageTrack &tr = map.tracks[t], &ltr = map.tracks[lt];
             QJsonObject r{{"first", i}, {"count", j - i}, {"use", useKey(u)}, {"owner", x.owner},
@@ -1370,14 +1365,13 @@ bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
             runs.append(r);
             QString what = fs::useName(u).leftJustified(kindWidth);
             if (x.unit >= 0 && x.mount >= 0) {
-                const int last = map.cells[j - 1].unit;
+                const qint64 last = run.lastUnit;
                 what += QString("  %1 %2").arg(map.units.value(x.mount)).arg(last != x.unit ? QString("%1-%2").arg(x.unit).arg(last) : QString::number(x.unit));
             }
             if (x.owner >= 0) what += "  " + ownerText(x.owner);
             const QString vol = vols ? (x.mount >= 0 ? c.img->volName(x.mount) : QString("-")).leftJustified(volWidth) + "  " : QString();
             lines << QString("%1  %2  %3%4").arg(j - i == 1 ? QString::number(i) : QString("%1-%2").arg(i).arg(j - 1), 17)
                          .arg(j - i, 9).arg(vol, what.trimmed());
-            i = j;
         }
     }
     int labelWidth = 0;

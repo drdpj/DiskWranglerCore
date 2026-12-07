@@ -26,6 +26,8 @@
 #include <QScrollBar>
 #include <QSplitter>
 #include <QTextDocument>
+#include <QHeaderView>
+#include <QTreeWidget>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHelpEvent>
@@ -43,7 +45,7 @@ namespace dw {
 namespace ui {
 
 namespace {
-const int Margin = 6, StripWidth = 64, MinPitch = 12, MaxPitchX = 56, MaxPitchY = 22;
+const int Margin = 6, StripMin = 16, StripPitch = 14, MinPitch = 12, MaxPitchX = 56, MaxPitchY = 22;
 
 QString sizeText(qint64 b) {
     if (b < 10 * 1024) return QString("%1 bytes").arg(b);
@@ -127,10 +129,10 @@ void DiscMapGrid::layoutRows() {
     m_per = m_strip ? (n + MaxCells - 1) / MaxCells : 1;
     if (m_strip) {
         const int shown = (n + m_per - 1) / m_per;
-        for (int f = 0; f < shown; f += StripWidth) {
+        for (int f = 0; f < shown; f += m_stripWidth) {
             Row r;
             r.first = f;
-            r.count = qMin(StripWidth, shown - f);
+            r.count = qMin(m_stripWidth, shown - f);
             r.label = QString::number(qint64(f) * m_per);
             m_rows.append(r);
         }
@@ -154,6 +156,15 @@ void DiscMapGrid::layoutRows() {
 
 // The cells as wide as the width allows (between MinPitch and MaxPitchX), as tall as wide up to MaxPitchY.
 void DiscMapGrid::fitWidth(int width) {
+    if (m_strip && width > 0) {                   // a strip's rows are as long as the width allows
+        const int cols = qMax(StripMin, (width - 2 * Margin - m_labelWidth) / StripPitch);
+        if (cols != m_stripWidth) {
+            const int current = m_current;
+            m_stripWidth = cols;
+            layoutRows();
+            m_current = current;
+        }
+    }
     const int avail = width - 2 * Margin - m_labelWidth;
     m_pitchX = qBound(MinPitch, m_widest > 0 ? avail / m_widest : MinPitch, MaxPitchX);
     m_pitchY = qBound(MinPitch, m_pitchX, qMax(MaxPitchY, QFontMetrics(font()).height() + 2));
@@ -171,7 +182,7 @@ QSize DiscMapGrid::sizeHint() const {
 }
 
 QSize DiscMapGrid::minimumSizeHint() const {
-    return QSize(2 * Margin + m_labelWidth + m_widest * MinPitch, 2 * Margin + m_rows.size() * m_pitchY);
+    return QSize(2 * Margin + m_labelWidth + (m_strip ? StripMin : m_widest) * MinPitch, 2 * Margin + m_rows.size() * m_pitchY);
 }
 
 QRect DiscMapGrid::cellRect(int row, int col) const {
@@ -218,7 +229,7 @@ void DiscMapGrid::paintEvent(QPaintEvent *e) {
     if (!m_map) return;
     const QRect clip = e->rect();
     const int firstRow = qMax(0, (clip.top() - Margin) / m_pitchY), lastRow = qMin(m_rows.size() - 1, (clip.bottom() - Margin) / m_pitchY);
-    const QColor litColour(0xfb, 0x56, 0x07);
+    const QColor litColour(0xff, 0x00, 0x6e);        // not near any kind's colour (deleted is red-orange)
     const int current = m_current >= 0 ? m_current / m_per : -1;
     for (int r = firstRow; r <= lastRow; ++r) {
         const Row &row = m_rows[r];
@@ -349,7 +360,31 @@ DiscMapWindow::DiscMapWindow(QWidget *parent, const QString &title) : QWidget(pa
     m_scroll = new QScrollArea;
     m_scroll->setWidget(m_grid);
     m_scroll->setWidgetResizable(true);
-    lv->addWidget(m_scroll, 1);
+    m_runsList = new QTreeWidget;
+    m_runsList->setRootIsDecorated(false);
+    m_runsList->setUniformRowHeights(true);
+    m_runsList->setAllColumnsShowFocus(true);
+    m_runsList->setHeaderLabels({"Sectors", "Count", "What", "Numbers", "Owner"});
+    m_runsList->header()->setStretchLastSection(true);
+    m_runsList->hide();
+    auto *vsplit = m_vsplit = new QSplitter(Qt::Vertical);
+    vsplit->addWidget(m_scroll);
+    vsplit->addWidget(m_runsList);
+    vsplit->setStretchFactor(0, 3);
+    vsplit->setStretchFactor(1, 2);
+    vsplit->setChildrenCollapsible(false);
+    lv->addWidget(vsplit, 1);
+    connect(m_runsList, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *it) {
+        if (!it) return;
+        const int r = it->data(0, Qt::UserRole).toInt();
+        if (r < 0 || r >= m_runs.size()) return;
+        const int cell = m_runs[r].first;
+        if (m_grid->current() != cell) {
+            showCell(cell);
+            const QRect rc = m_grid->rectOf(cell);
+            if (rc.isValid()) m_scroll->ensureVisible(rc.center().x(), rc.center().y(), rc.width(), rc.height());
+        }
+    });
     m_legend = new QLabel;
     m_legend->setWordWrap(true);
     m_legend->setTextFormat(Qt::RichText);
@@ -458,8 +493,56 @@ QString DiscMapWindow::describeCell(int cell) const {
     return html + "</table>";
 }
 
+void DiscMapWindow::fillRuns() {
+    m_runsList->clear();
+    const bool strip = m_map.cells.size() > DiscMapGrid::MaxCells;
+    m_runs = strip ? m_map.runs() : QVector<fs::UsageRun>();
+    if (strip && !m_runsList->isVisibleTo(this)) {
+        const int h = qMax(300, m_vsplit->height());
+        m_vsplit->setSizes({h * 3 / 5, h * 2 / 5});
+    }
+    m_runsList->setVisible(strip);
+    if (!strip) return;
+    QList<QTreeWidgetItem *> rows;
+    rows.reserve(m_runs.size());
+    for (int r = 0; r < m_runs.size(); ++r) {
+        const fs::UsageRun &x = m_runs[r];
+        auto *it = new QTreeWidgetItem;
+        it->setData(0, Qt::UserRole, r);
+        it->setText(0, x.count == 1 ? QString::number(x.first) : QString("%1-%2").arg(x.first).arg(x.first + x.count - 1));
+        it->setText(1, QString::number(x.count));
+        it->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+        QString what = fs::useName(x.use);
+        if (x.mount >= 0 && m_mounts.size() > 1) what += " (" + m_mounts.value(x.mount) + ")";
+        it->setText(2, what);
+        it->setIcon(2, [&] { QPixmap p(10, 10); p.fill(DiscMapGrid::colour(x.use)); return QIcon(p); }());
+        if (x.unit >= 0 && x.mount >= 0)
+            it->setText(3, m_map.units.value(x.mount, "sector") + " " +
+                               (x.lastUnit != x.unit ? QString("%1-%2").arg(x.unit).arg(x.lastUnit) : QString::number(x.unit)));
+        if (x.owner >= 0) {
+            const fs::UsageOwner &w = m_map.owners[x.owner];
+            const fs::Volume *v = m_disc ? m_disc->volume(w.mount) : nullptr;
+            it->setText(4, !w.label.isEmpty() ? w.label : v ? v->displayPath(w.path) : w.path.toString());
+        }
+        rows << it;
+    }
+    m_runsList->addTopLevelItems(rows);
+    for (int c = 0; c < 4; ++c) m_runsList->resizeColumnToContents(c);
+}
+
+// The list's row holding a cell, selected without moving the cell shown.
+void DiscMapWindow::selectRunOf(int cell) {
+    if (m_runs.isEmpty()) return;
+    const int r = cell < 0 ? -1 : m_map.runOf(m_runs, cell);
+    QTreeWidgetItem *it = r >= 0 ? m_runsList->topLevelItem(r) : nullptr;
+    const QSignalBlocker block(m_runsList);
+    m_runsList->setCurrentItem(it);
+    if (it) m_runsList->scrollToItem(it);
+}
+
 void DiscMapWindow::showCell(int cell) {
     m_grid->setCurrent(cell);
+    selectRunOf(cell);
     if (cell < 0 || cell >= m_map.cells.size()) {
         m_info->setText(m_map.cells.isEmpty() ? QString() : "Click a sector to see what it holds (the arrow keys move on).");
         m_hex->clear();
@@ -480,6 +563,7 @@ void DiscMapWindow::clear(const QString &why) {
     m_notes->setText(why);
     m_notes->setVisible(!why.isEmpty());
     m_legend->clear();
+    fillRuns();
     showCell(-1);
 }
 
@@ -494,6 +578,7 @@ void DiscMapWindow::rebuild(const fs::Disc &disc, const QStringList &mountNames)
     for (int i = 0; i < disc.mounts().size(); ++i) vols << disc.volume(i);
     const int current = m_grid->current();
     m_grid->setMap(&m_map, mountNames, vols);
+    fillRuns();
     QStringList notes = m_map.notes;
     if (!err.isEmpty()) notes.prepend(err);
     if (m_map.synthetic && !m_map.tracks.isEmpty())
@@ -515,7 +600,7 @@ void DiscMapWindow::rebuild(const fs::Disc &disc, const QStringList &mountNames)
                      .arg(tot[u].sectors).arg(sizeText(tot[u].bytes));
     }
     items << QString("<span style=\"white-space:nowrap\"><span style=\"font-size:x-large; color:%1\">&#9632;</span>&nbsp;selected</span>")
-                 .arg(QColor(0xfb, 0x56, 0x07).name());
+                 .arg(QColor(0xff, 0x00, 0x6e).name());
     m_legend->setText(items.join("&nbsp;&nbsp; "));      // each item kept whole; a line breaks only between them
     showCell(current < m_map.cells.size() ? current : -1);
 }
@@ -526,9 +611,11 @@ WipeDialog::WipeDialog(QWidget *parent, fs::Disc *disc, const std::function<bool
     : QDialog(parent), m_disc(disc), m_writable(writable) {
     setWindowTitle("Clear unused space");
     auto *v = new QVBoxLayout(this);
+    v->setSizeConstraint(QLayout::SetFixedSize);     // as small as its text: it never needs more
     auto *intro = new QLabel("Fills every free sector of the disc with one byte, so nothing of old or deleted files is "
                              "left in it. The files on the disc are not changed.");
     intro->setWordWrap(true);
+    intro->setMinimumWidth(QFontMetrics(intro->font()).averageCharWidth() * 56);
     v->addWidget(intro);
     auto *form = new QFormLayout;
     m_fill = new QLineEdit("E5");
