@@ -648,7 +648,8 @@ Step 4b created v0.5.0: the command-line layer (`diskwrangler/cli/`, QtCore only
    work to be abandoned.
 
 7. **`Backend::loadDiskdefs`** (default: succeeds) lets `--diskdefs` reach a backend before `new` or `open` use it;
-   `cpmdw` loads the files, `acorndw` has none.
+   `cpmdw` loads the files, `acorndw` has none. A definition it skips comes back as a warning (in `--json`'s
+   `warnings` too): every command loads the files first (core v1.6.1; before, a skipped one was never mentioned).
 8. **`Volume::toRetroIn(dir, entry)`** (default: `toRetro(entry)`) lets a volume describe an item knowing which
    directory it is in. CP/M needs it: the user number lives in the directory, not in the entry.
 9. **`get` and `copy` of the root** export its entries, not a root item (`exportNode`): `get / out` and `get 0: out`

@@ -23,6 +23,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <algorithm>
+#include <climits>
 #include <cstring>
 
 namespace dw {
@@ -122,7 +123,7 @@ void Container::createBlank(Kind kind, const RawLayout &l, const QString &commen
             t.mode = l.mode;
             for (int s = 0; s < l.sectrk; ++s) {
                 Sector x;
-                x.c = quint8(c); x.h = quint8(h); x.r = quint8(l.firstId + s); x.n = quint8(qMax(0, sizeCode(l.seclen)));
+                x.c = quint8(c); x.h = quint8(h); x.r = l.firstId + s; x.n = quint8(qMax(0, sizeCode(l.seclen)));
                 x.size = l.seclen;
                 x.data = QByteArray(l.seclen, char(0xE5));
                 x.imdType = 2;
@@ -144,7 +145,7 @@ bool Container::reshapeTrack(int cyl, int head, int sectrk, int seclen, int firs
     t.mode = mode;
     for (int s = 0; s < sectrk; ++s) {
         Sector x;
-        x.c = quint8(cyl); x.h = quint8(head); x.r = quint8(firstId + s); x.n = quint8(qMax(0, sizeCode(seclen)));
+        x.c = quint8(cyl); x.h = quint8(head); x.r = firstId + s; x.n = quint8(qMax(0, sizeCode(seclen)));
         x.size = seclen;
         x.data = QByteArray(seclen, char(0xE5));
         x.imdType = 2;
@@ -174,7 +175,7 @@ bool Container::setRawLayout(const RawLayout &l, QString *err) {
             int n = t0 ? l.t0sectrk : l.sectrk, size = t0 ? l.t0seclen : l.seclen;
             for (int s = 0; s < n; ++s) {
                 Sector x;
-                x.c = quint8(c); x.h = quint8(h); x.r = quint8(l.firstId + s); x.n = quint8(qMax(0, t0 ? sizeCode(size) : sc));
+                x.c = quint8(c); x.h = quint8(h); x.r = l.firstId + s; x.n = quint8(qMax(0, t0 ? sizeCode(size) : sc));
                 x.size = size;
                 x.fileOffset = l.trackOffset(c, h) + qint64(s) * size;
                 t.secs.append(x);
@@ -414,7 +415,8 @@ bool Container::storedTouched(qint64 off, qint64 len) const {
     RawLayout l;
     if (!tracksLayout(&l, nullptr)) return !m_pending.isEmpty();
     for (auto it = m_pending.begin(); it != m_pending.end(); ++it) {
-        const int c = int(it.key() >> 16), h = int((it.key() >> 8) & 0xFF), i = int(it.key() & 0xFF);
+        int c, h, i;
+        unkey(it.key(), &c, &h, &i);
         const qint64 s = storedOffset(l, c, h, i), sl = c == 0 && l.t0sectrk > 0 ? l.t0seclen : l.seclen;
         if (s < off + len && off < s + sl) return true;
     }
@@ -430,7 +432,8 @@ void Container::discardStored(qint64 off, qint64 len) {
     RawLayout l;
     if (!tracksLayout(&l, nullptr)) return;
     for (auto it = m_pending.begin(); it != m_pending.end();) {
-        const int c = int(it.key() >> 16), h = int((it.key() >> 8) & 0xFF), i = int(it.key() & 0xFF);
+        int c, h, i;
+        unkey(it.key(), &c, &h, &i);
         const qint64 s = storedOffset(l, c, h, i), sl = c == 0 && l.t0sectrk > 0 ? l.t0seclen : l.seclen;
         if (s >= off && s + sl <= off + len) it = m_pending.erase(it);
         else ++it;
@@ -528,7 +531,7 @@ Shape Container::shape() const {
     }
     sh.sectrk = int(best >> 32);
     sh.seclen = int(best & 0xFFFFFFFF);
-    sh.firstId = 256;
+    sh.firstId = INT_MAX;
     for (const Track &t : m_tracks) {
         bool common = t.secs.size() == sh.sectrk && !t.secs.isEmpty();
         for (const Sector &s : t.secs) if (s.size != sh.seclen) common = false;
@@ -536,14 +539,14 @@ Shape Container::shape() const {
             sh.uniformTracks++;
             sh.heads = qMax(sh.heads, t.head + 1);
             sh.cyls = qMax(sh.cyls, t.cyl + 1);
-            for (const Sector &s : t.secs) sh.firstId = qMin(sh.firstId, int(s.r));
+            for (const Sector &s : t.secs) sh.firstId = qMin(sh.firstId, s.r);
         } else {
             sh.oddTracks++;
         }
         for (const Sector &s : t.secs) if (s.missing || s.crcError) sh.badSectors++;
         if (t.duplicateIds) sh.badSectors++;
     }
-    if (sh.firstId == 256) sh.firstId = 0;
+    if (sh.firstId == INT_MAX) sh.firstId = 0;
     if (const Track *t0 = track(0, 0))
         for (int i : t0->byId) sh.idsOfFirstTrack.append(t0->secs[i].r);
     return sh;
@@ -569,7 +572,24 @@ bool Container::writeRawFromTracks(QByteArray *out, QString *err) const {
     return true;
 }
 
+// ImageDisk and DSK files give a track's sector count and each sector ID one byte; a raw image's tracks can have more.
+bool Container::fitsByteIds(Kind as, QString *err) const {
+    for (const Track &t : m_tracks) {
+        QString why;
+        if (t.secs.size() > 255) why = QString("%1 sectors").arg(t.secs.size());
+        else
+            for (const Sector &s : t.secs)
+                if (s.r < 0 || s.r > 255) { why = QString("a sector numbered %1").arg(s.r); break; }
+        if (why.isEmpty()) continue;
+        *err = QString("cylinder %1 head %2 has %3, more than %4 can hold: save it as a raw image")
+                   .arg(t.cyl).arg(t.head).arg(why, as == Kind::Imd ? "an ImageDisk file" : "a DSK file");
+        return false;
+    }
+    return true;
+}
+
 bool Container::serialize(Kind as, QByteArray *out, QString *err) const {
+    if ((as == Kind::Imd || as == Kind::Dsk || as == Kind::Edsk) && !fitsByteIds(as, err)) return false;
     switch (as) {
     case Kind::Imd: return writeImd(out, err);
     case Kind::Dsk: return writeDsk(out, false, err);
@@ -612,7 +632,8 @@ bool Container::checkWritten(const Container &w, Kind as, QString *err) const {
     }
     if (as == m_kind) {
         for (auto it = m_pending.begin(); it != m_pending.end(); ++it) {
-            const int c = int(it.key() >> 16), h = int((it.key() >> 8) & 0xFF), i = int(it.key() & 0xFF);
+            int c, h, i;
+            unkey(it.key(), &c, &h, &i);
             QByteArray d;
             if (!w.read(c, h, i, &d) || d != it.value()) {
                 *err = QString("the new file does not hold what was written to cylinder %1 head %2 sector %3").arg(c).arg(h).arg(i);

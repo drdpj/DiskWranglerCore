@@ -1152,8 +1152,11 @@ int exitFor(const OpenOutcome &o) { return o.exitCode(); }
 bool cmdNew(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     if (!c.g.diskdefs.isEmpty()) {
         QString why;
+        QStringList warnings;
         int code = ExitFailed;
-        if (!c.be()->loadDiskdefs(c.g.diskdefs, &why, &code)) { c.fail(code, why); return false; }
+        const bool loaded = c.be()->loadDiskdefs(c.g.diskdefs, &warnings, &why, &code);
+        for (const QString &w : warnings) c.warn(w);
+        if (!loaded) { c.fail(code, why); return false; }
     }
     if (p.has("list")) {
         Result o;
@@ -1694,7 +1697,15 @@ int runCli(int argc, char **argv, const cli::AppInfo &app) {
 
     Result result;
     bool ok = true, saved = false;
-    if (!isNew) {
+    if (!c.g.diskdefs.isEmpty()) {          // loaded before anything uses the format library, so that a definition
+        QString why;                        // skipped is said whatever the command (new loads them again: no-op)
+        QStringList warnings;
+        int code = ExitFailed;
+        ok = app.backend->loadDiskdefs(c.g.diskdefs, &warnings, &why, &code);
+        for (const QString &w : warnings) c.warn(w);
+        if (!ok) c.fail(code, why);
+    }
+    if (ok && !isNew) {
         if (!QFileInfo::exists(imageArg)) {
             c.fail(ExitNotFound, QString("%1: no such file").arg(imageArg), imageArg);
             ok = false;

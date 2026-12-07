@@ -211,7 +211,8 @@ bool Container::writeDsk(QByteArray *out, bool extended, QString *err) const {
     if (((m_kind == Kind::Dsk && !extended) || (m_kind == Kind::Edsk && extended)) && !m_file.isEmpty()) {
         QByteArray o = m_file;                              // patch the data in place: nothing else changes
         for (auto it = m_pending.begin(); it != m_pending.end(); ++it) {
-            int c = int(it.key() >> 16), h = int((it.key() >> 8) & 0xFF), i = int(it.key() & 0xFF);
+            int c, h, i;
+            unkey(it.key(), &c, &h, &i);
             const Sector *s = sector(c, h, i);
             if (!s || s->fileOffset < 0 || s->fileOffset + s->size > o.size()) { *err = "internal: sector position lost"; return false; }
             o.replace(int(s->fileOffset), s->size, it.value().left(s->size));

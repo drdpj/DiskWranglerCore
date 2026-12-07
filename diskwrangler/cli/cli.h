@@ -41,7 +41,7 @@
 #include <diskwrangler/xfer/importer.h>
 #include <diskwrangler/xfer/retrofiles.h>
 
-#define DW_CORE_VERSION "1.6.0"      // the core tag this source is; raise it with every tag
+#define DW_CORE_VERSION "1.6.1"      // the core tag this source is; raise it with every tag
 
 namespace dw {
 namespace cli {
@@ -149,8 +149,9 @@ public:
     // can't open the image (status Foreign, Ambiguous, Unrecognised), so that info can show it.
     virtual OpenOutcome open(const QString &path, const OpenOptions &o) = 0;
     virtual QJsonArray formats() const = 0;                         // new --list
-    // The --diskdefs files (cpmdw), before new --list, new and open use the format library. Default: nothing to load.
-    virtual bool loadDiskdefs(const QStringList &, QString *, int *) { return true; }
+    // The --diskdefs files (cpmdw), before new --list, new and open use the format library. warnings: a definition
+    // that was skipped, and why (said once, when the files are first loaded). Default: nothing to load.
+    virtual bool loadDiskdefs(const QStringList &, QStringList *, QString *, int *) { return true; }
     // Writes a blank image at file (a path the caller chose; it replaces anything there).
     virtual bool create(const QString &file, const NewOptions &o, QString *err, int *exit) = 0;
     virtual std::shared_ptr<xfer::HostPolicy> hostPolicy(const GetOptions &o, QString *err, int *exit) = 0;

@@ -144,6 +144,39 @@ int main(int argc, char **argv) {
         CHECK(c.rawLayout().sameShape(l) && c.physical(), "keeps its layout after the save");
     }
 
+    printf("raw file with 256 or more sectors to a track (a hard disc's layout)\n");
+    {
+        RawLayout l;
+        l.seclen = 128; l.sectrk = 300; l.cyls = 3; l.heads = 1; l.firstId = 1;
+        const QByteArray img = pattern(int(l.bytes()), 9);
+        spit(d + "/hd.img", img);
+        Container c;
+        CHECK(c.open(d + "/hd.img", &err) && c.setRawLayout(l, &err), "open, layout of 300 x 128: " + err);
+        CHECK(c.sectorCount(1, 0) == 300 && !c.track(1, 0)->duplicateIds && c.shape().badSectors == 0, "300 sectors, no duplicate IDs");
+        CHECK(c.indexOfId(1, 0, 256) == 255 && c.indexOfId(1, 0, 300) == 299 && c.sector(1, 0, 299)->r == 300, "sector IDs go past 255");
+        CHECK(c.shape().firstId == 1 && c.shape().sectrk == 300 && c.shape().idsOfFirstTrack.size() == 300, "shape");
+        QByteArray s;
+        const qint64 at = l.trackOffset(1, 0);
+        CHECK(c.read(1, 0, 0, &s) && s == img.mid(int(at), 128), "read sector index 0");
+        CHECK(c.read(1, 0, 256, &s) && s == img.mid(int(at + 256 * 128), 128), "read sector index 256, not index 0 again");
+        CHECK(c.write(1, 0, 256, QByteArray(128, 'h'), &err) && c.write(1, 0, 0, QByteArray(128, 'z'), &err), "write index 256 and index 0");
+        CHECK(c.read(1, 0, 256, &s) && s == QByteArray(128, 'h') && c.read(1, 0, 0, &s) && s == QByteArray(128, 'z'), "each reads back its own");
+        CHECK(!c.saveAs(d + "/hd.imd", Kind::Imd, &err) && err.contains("300 sectors") && err.contains("raw image") &&
+              !QFileInfo::exists(d + "/hd.imd"), "Save As ImageDisk refused: " + err);
+        CHECK(!c.saveAs(d + "/hd.dsk", Kind::Edsk, &err) && err.contains("DSK") && !QFileInfo::exists(d + "/hd.dsk"), "Save As DSK refused: " + err);
+        CHECK(c.commit(&err, false), "commit: " + err);
+        const QByteArray f = slurp(d + "/hd.img");
+        CHECK(f.mid(int(at), 128) == QByteArray(128, 'z') && f.mid(int(at + 256 * 128), 128) == QByteArray(128, 'h') &&
+              f.left(int(at)) == img.left(int(at)) && f.mid(int(at + 128), 255 * 128) == img.mid(int(at + 128), 255 * 128), "saved where they belong");
+
+        RawLayout ids = l;                                        // 255 sectors numbered from 2: the last is 256
+        ids.sectrk = 255; ids.firstId = 2;
+        Container blank;
+        blank.createBlank(Kind::Imd, ids, "devicetest");
+        CHECK(!blank.saveAs(d + "/ids.imd", Kind::Imd, &err) && err.contains("sector numbered 256"), "a sector ID past 255 refused in ImageDisk: " + err);
+        CHECK(blank.saveAs(d + "/ids.img", Kind::Raw, &err), "but saved as raw: " + err);
+    }
+
     printf("ImageDisk and DSK: Save As, the stored view, Linear\n");
     {
         RawLayout l;

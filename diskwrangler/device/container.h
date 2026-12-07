@@ -53,7 +53,9 @@ QString kindName(Kind k);           // "raw sector image", "ImageDisk (.IMD)", .
 QString kindExtension(Kind k);      // "img", "imd", "dsk", "dsk", "td0"
 
 struct Sector {
-    quint8 c = 0, h = 0, r = 0, n = 0;   // the ID field as recorded
+    quint8 c = 0, h = 0, n = 0;          // the ID field as recorded (cylinder, head, size code)
+    int r = 0;                           // the sector ID: a byte in every container but raw, whose sectors are
+                                         // numbered on past 255 (a hard disc's track of 256 or more sectors)
     int size = 0;                        // data length in bytes
     QByteArray data;                     // empty if the sector had no data ("unavailable"); a raw file's sectors
                                          // keep no copy here (the file is read when needed)
@@ -137,7 +139,7 @@ class Container : public Physical, public Staged {
 public:
     // The staged writes, to put back after a failed change (Volume transactions).
     struct Snapshot {
-        QMap<quint32, QByteArray> sectors;   // key(c,h,idx) -> data
+        QMap<quint64, QByteArray> sectors;   // key(c,h,idx) -> data
         QMap<qint64, QByteArray> blocks;     // raw files: file offset / RawBlock -> 128 bytes
         bool forceSave = false;
         qint64 rawEnd = 0;                   // raw files: where the last staged byte ends
@@ -239,6 +241,7 @@ public:
     // Builds the file contents with the staged writes applied, in this image's own container (or another, for
     // Save As). Unchanged tracks of an IMD file and every byte outside changed sectors of a DSK/raw file are
     // reproduced exactly. (A raw file is built in memory here; commit() and saveAs() stream it.)
+    // ImageDisk and DSK refuse a track of more than 255 sectors or a sector ID past 255 (raw hard-disc layouts).
     bool serialize(Kind as, QByteArray *out, QString *err) const;
 
     // Saving. Nothing is changed until the new contents have been checked as they will be stored:
@@ -264,7 +267,9 @@ public:
     bool saveAs(const QString &path, Kind as, QString *err, const std::function<bool(Container &, QString *)> &verify = {});
 
 private:
-    static quint32 key(int c, int h, int i) { return quint32(c) << 16 | quint32(h & 0xFF) << 8 | quint32(i & 0xFF); }
+    // (cyl, head, sector index): the index has 24 bits, as a raw image's track can have more than 255 sectors
+    static quint64 key(int c, int h, int i) { return quint64(quint32(c)) << 32 | quint64(h & 0xFF) << 24 | quint64(i & 0xFFFFFF); }
+    static void unkey(quint64 k, int *c, int *h, int *i) { *c = int(k >> 32); *h = int((k >> 24) & 0xFF); *i = int(k & 0xFFFFFF); }
     bool parseImd(const QByteArray &b, QString *err);
     bool parseDsk(const QByteArray &b, QString *err);
     bool parseTd0(const QByteArray &b, QString *err);
@@ -272,6 +277,7 @@ private:
     bool writeImd(QByteArray *out, QString *err) const;
     bool writeDsk(QByteArray *out, bool extended, QString *err) const;
     bool writeStandardDsk(QByteArray *out, QString *err) const;
+    bool fitsByteIds(Kind as, QString *err) const;    // every track fits a file that gives sector IDs one byte
     bool writeRawFromTracks(QByteArray *out, QString *err) const;
     bool streamRaw(QIODevice *dev, QString *err) const;  // raw file -> raw file, staged blocks applied
     qint64 rawOutputSize() const;
@@ -298,9 +304,9 @@ private:
     char m_padByte = char(0xE5);
     RawLayout m_layout;
     QVector<Track> m_tracks;
-    QMap<quint32, int> m_trackIndex;                     // (cyl,head) -> m_tracks index
+    QMap<quint64, int> m_trackIndex;                     // (cyl,head) -> m_tracks index
     int m_cyls = 0, m_heads = 0;
-    QMap<quint32, QByteArray> m_pending;                 // key(c,h,idx) -> new data (not raw)
+    QMap<quint64, QByteArray> m_pending;                 // key(c,h,idx) -> new data (not raw)
     QMap<qint64, QByteArray> m_blocks;                   // raw: block number -> 128 bytes
     qint64 m_rawEnd = 0;                                 // raw: end of the furthest staged write
     bool m_forceSave = false;

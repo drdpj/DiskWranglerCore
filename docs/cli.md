@@ -31,7 +31,7 @@ it names no option the program doesn't take. A new option or command fails that 
 | `-q`, `--quiet` | No output on success |
 | `--sides=auto\|interleaved\|sequential` | `acorndw`: the side order of a double-sided image |
 | `-f NAME`, `--format=NAME` | `cpmdw`: a library diskdef; on `new`, the format to make |
-| `--diskdefs=FILE` | `cpmdw`: more diskdefs (repeatable) |
+| `--diskdefs=FILE` | `cpmdw`: more diskdefs (repeatable); a definition in them that is skipped is a warning, with the reason |
 | `--charset=NAME` | `cpmdw`: the character set for names and text |
 | `--version`, `-h`, `--help` | |
 
