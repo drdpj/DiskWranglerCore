@@ -508,13 +508,13 @@ void DiscMapWindow::rebuild(const fs::Disc &disc, const QStringList &mountNames)
     for (int u = 0; u < tot.size(); ++u) {
         if (!tot[u].sectors) continue;
         const QString c = DiscMapGrid::colour(fs::Use(u)).name();
-        const QString glyph = fs::Use(u) == fs::Use::FreeBlank ? QString("color:#a0a0a0\">&#9633;&#9633;")      // drawn outlined
-                                                               : QString("background-color:%1; color:%1\">&#9632;&#9632;").arg(c);
-        items << QString("<span style=\"white-space:nowrap\"><span style=\"%1</span>&nbsp;%2 %3 (%4)</span>")
+        const QString glyph = fs::Use(u) == fs::Use::FreeBlank ? QString("color:#a0a0a0\">&#9633;")      // drawn outlined
+                                                               : QString("color:%1\">&#9632;").arg(c);    // a glyph, not a background: lines keep their gap
+        items << QString("<span style=\"white-space:nowrap\"><span style=\"font-size:x-large; %1</span>&nbsp;%2 %3 (%4)</span>")
                      .arg(glyph, fs::useName(fs::Use(u)).toHtmlEscaped())
                      .arg(tot[u].sectors).arg(sizeText(tot[u].bytes));
     }
-    items << QString("<span style=\"white-space:nowrap\"><span style=\"background-color:%1; color:%1\">&#9632;&#9632;</span>&nbsp;selected</span>")
+    items << QString("<span style=\"white-space:nowrap\"><span style=\"font-size:x-large; color:%1\">&#9632;</span>&nbsp;selected</span>")
                  .arg(QColor(0xfb, 0x56, 0x07).name());
     m_legend->setText(items.join("&nbsp;&nbsp; "));      // each item kept whole; a line breaks only between them
     showCell(current < m_map.cells.size() ? current : -1);
