@@ -604,6 +604,30 @@ int main(int argc, char **argv) {
         CHECK(r.exit == 0 && r.out.contains("(the image has no tracks of its own: drawn as tracks of 16 sectors)") &&
                   r.out.contains("\n  0/0  BB") && r.out.contains("# file") && r.out.contains("deleted file: 12 sector(s), 3072 bytes"),
               "map: the grid, the legend, the totals: " + QString(r.out.left(300)));
+        // runs: the same map, a line per stretch of one kind and owner (what a hard disc gets without asking)
+        r = dwcli({"--json", "map", m, "--runs"});
+        const QJsonArray runs = r.json["result"].toObject()["runs"].toArray();
+        int covered = 0, next = 0;
+        bool joined = true, keepRun = false;
+        QString prev;
+        for (const QJsonValue &v : runs) {
+            const QJsonObject o = v.toObject();
+            joined = joined && o["first"].toInt() == next;
+            next = o["first"].toInt() + o["count"].toInt();
+            covered += o["count"].toInt();
+            const QString key = o["use"].toString() + "/" + QString::number(o["owner"].toInt());
+            joined = joined && key != prev;
+            prev = key;
+            if (o["use"] == "file" && o["count"].toInt() == 12) keepRun = true;
+        }
+        CHECK(r.exit == 0 && !r.json["result"].toObject().contains("tracks") && r.json["result"].toObject()["sectors"].toInt() == 2880 &&
+                  covered == 2880 && joined && keepRun && runs[0].toObject()["use"] == "system" && runs[0].toObject()["from"] == "0/0/0",
+              QString("map --runs --json: %1 runs, end to end, none like the one before").arg(runs.size()));
+        r = dwcli({"map", m, "--runs"});
+        CHECK(r.exit == 0 && r.out.startsWith("(2880 sectors, as runs") && r.out.contains("file") && r.out.contains("/KEEP.TXT") &&
+                  r.out.contains("deleted file") && r.out.contains("?ONE.TXT (deleted)"), "map --runs: " + QString(r.out.left(400)));
+        r = dwcli({"map", m, "--runs", "--tracks"});
+        CHECK(r.exit == 2 && r.err.contains("give one"), "--runs and --tracks: exit 2");
         const QByteArray before = digest(m);
         r = dwcli({"--json", "--dry-run", "wipe", m});
         const int dry = r.json["result"].toObject()["sectors"].toInt();

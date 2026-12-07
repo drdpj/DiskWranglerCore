@@ -60,7 +60,7 @@ levels, and `/` is an ordinary character in an ADFS name), `A.PROG` on DFS, `/GA
 | `convert IMAGE [OUT]` | Write the image to another container, or change its side order in place (`--track0` as for `new`) |
 | `copy SRC DEST PATH...` | Copy between images (or inside one), mapping names like drag and drop |
 | `script IMAGE [FILE]` | Run many commands on one image with one save; `-` or no file reads stdin |
-| `map IMAGE` | What every sector holds: one line per track, one character per sector (core v1.7.0; below) |
+| `map IMAGE [--runs\|--tracks]` | What every sector holds: one line per track, one character per sector, or (a hard disc) one line per run (core v1.7.0; below) |
 | `wipe IMAGE [--fill=BYTE] [--keep-deleted]` | Clear unused space: fill free sectors, erase deleted files' entries (core v1.7.0; below) |
 
 Options of the transfer commands: `--replace` and `--skip` (what to do when a name exists: neither means exit 5),
@@ -94,6 +94,14 @@ sector some volume uses is never shown free (`docs/design.md`, "Disc map"). `--j
 volume's own number for the sector, `-1` for none), `owners` (`vol`, `path` as the volume writes it, `deleted`,
 `label`), `totals` by kind (`file`, `directory`, `map`, `system`, `lost`, `free`, `freeData`, `deleted`, `outside`,
 `unreadable`: `sectors` and `bytes`), `units`, `notes`, `conflicts` (sectors two files claim), `synthetic`.
+
+A disc of more than 20,000 sectors (a hard disc) is given as **runs** instead, as `--runs` asks for on any disc
+(`--tracks` asks for the grid on any disc): one line for each stretch of sectors next to each other, in the map's order
+(track by track; the first line says how many sectors there are), of one kind, one owner and one volume: the sectors
+(counted from 0 in that order), how many, the volume (when the disc has more than one), the kind, the volume's own
+numbers for them, and the owner. `--json` then has `runs` (each `first`, `count`, `use` as the kind's key, `owner`,
+`unit` of the first, `vol`, and `from` and `to` as `cylinder/head/sector ID`) and `sectors` in place of `tracks`. The
+owner's 512 MB hard disc is about 400 runs, where its grid is 131,000 lines.
 
 `wipe` fills every sector the map calls free (`.`, `o`, `x`) with `--fill` (hex, `E5` by default; `0x`, `$` and `&` in
 front are allowed), apart from the bytes a filesystem keeps in its free sectors (FLEX's links), and erases deleted
