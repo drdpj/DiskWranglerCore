@@ -1372,7 +1372,7 @@ bool cmdMap(Ctx &c, const Parsed &, const QStringList &, Result *res) {
     o["synthetic"] = map.synthetic;
     *res = o;
     if (!c.g.json && !c.g.quiet) {
-        if (map.synthetic) printf("(the image has no tracks of its own: drawn as tracks of %d sectors)\n", map.tracks.value(0).ids.size());
+        if (map.synthetic) printf("(the image has no tracks of its own: drawn as tracks of %d sectors)\n", int(map.tracks.value(0).ids.size()));
         for (const QString &l : lines) printf("%s\n", qPrintable(l));
         printf("\n%s\n\n%s\n", qPrintable(legend.join("  ")), qPrintable(sums.join("\n")));
         if (map.conflicts) printf("%d sector(s) claimed twice\n", map.conflicts);

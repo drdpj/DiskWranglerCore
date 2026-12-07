@@ -223,6 +223,11 @@ struct Merger {
 };
 
 bool blankExcept(const QByteArray &d, const KeepRanges &keep) {
+    if (keep.isEmpty()) {
+        const char *p = d.constData();
+        for (int i = 1; i < d.size(); ++i) if (p[i] != p[0]) return false;
+        return true;
+    }
     int first = -1;
     for (int i = 0; i < d.size(); ++i) {
         bool kept = false;
@@ -371,13 +376,45 @@ bool Disc::usage(UsageMap *out, QString *err) const {
     if (unplaced) out->notes << "some sectors the filesystem names are not on the disc";
 
     // free space: blank, or holding old data
-    const CellIo io{m_c, out, lay};
-    for (int i = 0; i < out->cells.size(); ++i) {
+    auto classify = [&](int i, const QByteArray &d) {
         UsageCell &c = out->cells[i];
-        if (c.use != Use::FreeBlank || c.bad) continue;
-        QByteArray d;
-        if (!io.read(i, &d)) continue;
         if (!blankExcept(d, c.keep >= 0 ? out->keeps[c.keep] : KeepRanges())) c.use = Use::FreeData;
+    };
+    auto candidate = [&](int i) { return out->cells[i].use == Use::FreeBlank && !out->cells[i].bad; };
+    if (out->synthetic) {
+        // A raw file (a hard disc is millions of sectors): free sectors next to each other in the file are read
+        // together, up to 1 MB at a time.
+        const qint64 Chunk = 1 << 20;
+        qint64 runStart = -1, runEnd = -1;
+        QVector<QPair<int, int>> runCells;        // cell, its size
+        auto flush = [&] {
+            if (runCells.isEmpty()) return;
+            QByteArray d;
+            QString e;
+            if (m_c->readStored(runStart, runEnd - runStart, &d, &e) && d.size() == runEnd - runStart) {
+                qint64 at = 0;
+                for (const auto &rc : runCells) { classify(rc.first, d.mid(int(at), rc.second)); at += rc.second; }
+            }
+            runCells.clear();
+            runStart = runEnd = -1;
+        };
+        for (const UsageTrack &t : out->tracks) {
+            qint64 off = lay.trackOffset(t.cyl, t.head);
+            for (int i = 0; i < t.ids.size(); off += t.sizes[i], ++i) {
+                if (!candidate(t.first + i)) { flush(); continue; }
+                if (off != runEnd || runEnd - runStart + t.sizes[i] > Chunk) { flush(); runStart = runEnd = off; }
+                runCells.append(qMakePair(t.first + i, t.sizes[i]));
+                runEnd += t.sizes[i];
+            }
+        }
+        flush();
+    } else {
+        const CellIo io{m_c, out, lay};
+        for (int i = 0; i < out->cells.size(); ++i) {
+            if (!candidate(i)) continue;
+            QByteArray d;
+            if (io.read(i, &d)) classify(i, d);
+        }
     }
     *err = QString();
     return true;
