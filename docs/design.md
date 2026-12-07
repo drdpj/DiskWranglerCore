@@ -274,6 +274,9 @@ Two deliberate gaps:
 - **Clearing** (`Disc::wipe`): one transaction that fills every cell the merged map calls free, in a mount that can be
   changed (the caller says which), writing only sectors whose bytes change; then, if asked, each such mount's
   `Volume::eraseDeleted`. The volumes never fill their own free space, so no volume can overwrite another's sectors.
+  A volume whose disc stores its data inverted (CP/M's Sharp sds400) says so through `Volume::storedFill`: the
+  byte written for a fill the filesystem reads as E5 is then 1A. A raw file with tracks of its own (CP/M's) is read
+  a run of free sectors at a time, as one without tracks is.
   A dry run works everything out and puts it back (the window's dialog says what will change).
 - **Deleted entries**: the filesystem's search may stop at the first never-used slot (FLEX; DOS at `00`), so a deleted
   entry before a live one keeps its deleted mark with its other bytes cleared; one after the last live entry becomes

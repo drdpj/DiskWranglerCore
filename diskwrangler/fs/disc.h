@@ -103,7 +103,8 @@ public:
     bool sectorBytes(const UsageMap &map, int cell, QByteArray *out) const;
     device::RawLayout mapLayout() const { return m_mapLayout; }
     // Clears unused space, in one transaction: every sector the map calls free (free, holding old data, or a deleted
-    // file's) in a mount that can be changed is filled with o.fill (apart from the bytes its volume keeps), writing
+    // file's) in a mount that can be changed is filled with o.fill (as its volume stores it, Volume::storedFill; apart
+    // from the bytes its volume keeps), writing
     // only sectors whose bytes change; then, with o.deletedEntries, each such mount's Volume::eraseDeleted. writable
     // says which mounts can be changed (default: not Mount::readOnly); the others are listed in result->skipped.
     // dryRun: everything is worked out and counted, then put back. false: nothing was changed (err).

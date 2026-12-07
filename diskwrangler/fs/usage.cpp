@@ -501,7 +501,7 @@ bool Disc::wipe(const WipeOptions &o, WipeResult *result, QString *err, bool dry
         };
         auto fill = [&](int i, const QByteArray &d) {
             const UsageCell &c = map.cells[i];
-            QByteArray w(d.size(), char(o.fill));
+            QByteArray w(d.size(), char(m_mounts[c.mount].vol->storedFill(o.fill)));
             if (c.keep >= 0)
                 for (const auto &k : map.keeps[c.keep])
                     for (int b = qMax(0, k.first); b < qMin(k.second, d.size()); ++b) w[b] = d[b];

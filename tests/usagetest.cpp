@@ -136,6 +136,13 @@ static void checkWipe(const char *what, fs::Disc &d, device::Container &c, const
     if (cleared.isEmpty()) CHECK(count(after, fs::Use::FreeData) == 0 && count(after, fs::Use::Deleted) == 0, QString("%1: no free sector holds data, none a deleted file's").arg(what));
 }
 
+// A DFS volume on a disc that stores its bytes inverted (as CP/M's Sharp sds400 does): a fill of E5 is stored as 1A.
+class InvertedDfs : public dfs::Volume {
+public:
+    using dfs::Volume::Volume;
+    quint8 storedFill(quint8 fill) const override { return quint8(~fill); }
+};
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir tmp;
@@ -301,6 +308,29 @@ int main(int argc, char **argv) {
               QString("every free sector filled (zeros to E5): %1").arg(r.sectors));
         checkWipe("raw with tracks", fd, c, m, bytes, files, 0xE5);
         CHECK(fd.wipe(fs::WipeOptions(), &r, &err) && r.sectors == 0, "a second time: nothing to fill");
+    }
+
+    printf("a volume that stores its bytes inverted: the fill as it stores it (Volume::storedFill)\n");
+    {
+        device::Container c;
+        c.createBlank(device::Kind::Imd, layout(256, 10, 40, 1), "usagetest");
+        device::Linear lin(&c);
+        CHECK(lin.write(0, catalogue(400, "INV"), &err), "the catalogue: " + err);
+        auto disc = std::make_shared<dfs::Disc>();
+        dfs::Layout lay;
+        lay.sectorsPerSide = 400;
+        CHECK(disc->attach(&lin, 400 * 256, 0, lay, &err), "attach: " + err);
+        auto vol = std::make_shared<InvertedDfs>(disc);
+        fs::Disc fd(&c);
+        fd.addMount({"drive 0", vol});
+        CHECK(vol->write(fs::Path(), "X", QByteArray(700, 'x'), {}, QDateTime(), false, &err), "write $.X");
+        fs::UsageMap m;
+        CHECK(fd.usage(&m, &err), "the map: " + err);
+        const QMap<QString, QByteArray> files = contents(fd);
+        const QVector<QByteArray> bytes = cellBytes(fd, c, m);
+        fs::WipeResult r;
+        CHECK(fd.wipe(fs::WipeOptions(), &r, &err) && r.sectors == 395, QString("fill E5: %1 sectors written").arg(r.sectors));
+        checkWipe("inverted", fd, c, m, bytes, files, 0x1A);
     }
 
     printf("DFS in an ImageDisk file: the container's own tracks\n");

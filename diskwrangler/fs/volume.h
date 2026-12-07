@@ -199,6 +199,9 @@ public:
     // after it. Directory slack (DFS's slots beyond the file count) is cleared too. Writes only bytes that change, and
     // counts the entries in result->entries. Free space itself is filled by Disc::wipe, not here. Default: nothing.
     virtual bool eraseDeleted(WipeResult *result, QString *err) { Q_UNUSED(result); Q_UNUSED(err); return true; }
+    // The byte a wipe writes into this volume's free sectors to fill them with fill as the filesystem reads it: a disc
+    // that stores its data inverted (some Sharp CP/M discs) stores E5 as 1A. Default: fill itself.
+    virtual quint8 storedFill(quint8 fill) const { return fill; }
 
     // retro-files. toRetro: an entry's attributes as the document's families; fromRetro: the attributes to give an
     // incoming item. By default each AttrSpec with a retroFamily maps its value straight to retroKey (booleans as
