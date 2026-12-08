@@ -49,6 +49,8 @@
 #include <diskwrangler/fs/usage.h>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QSpinBox>
+#include <QImage>
 #include <QMouseEvent>
 
 using namespace dw;
@@ -1205,6 +1207,8 @@ protected:
         switch (a) {
         case Act::DiscMap: return {"Disc &map...", {}, QString(), QString()};
         case Act::ClearUnused: return {"&Clear unused space...", {}, QString(), QString()};
+        case Act::ShowDeleted: return {"Show &deleted files", {}, QString(), QString()};
+        case Act::Undelete: return {"&Undelete...", {}, QString(), QString()};
         default: return {};
         }
     }
@@ -1382,6 +1386,169 @@ static void discMapTests() {
     CHECKQ(g.stripWidth() < perRow && g.rows() == (20000 + g.stripWidth() - 1) / g.stripWidth(), "narrower: shorter rows, more of them");
 }
 
+// Undelete (core v1.8.0): View > Show deleted files, Undelete, the map's Undelete button, the dialog; and the outline of
+// the sector shown on the map.
+static void undeleteTests() {
+    using namespace dw;
+    FatDocument doc;
+    MapWindow w(&doc);
+    QString err;
+    fs::Volume *v = doc.disc().volume(0);
+    QByteArray gone(2000, 0);
+    for (int i = 0; i < gone.size(); ++i) gone[i] = char(i * 3);
+    CHECKQ(doc.disc().transact([&](QString *e) {
+              return v->mkdir(fs::Path(), "SUB", e) && v->write(fs::Path(), "GONE.TXT", gone, {}, QDateTime(), false, e) &&
+                     v->write(fs::Path(), "LOST.TXT", QByteArray(1500, 'l'), {}, QDateTime(), false, e) &&
+                     v->write(fs::Path(), "KEEP.TXT", QByteArray(3000, 'k'), {}, QDateTime(), false, e) &&
+                     v->remove(fs::Path({"LOST.TXT"}), e) &&
+                     v->write(fs::Path({"SUB"}), "TAKER.BIN", QByteArray(5000, 't'), {}, QDateTime(), false, e) &&
+                     v->remove(fs::Path({"GONE.TXT"}), e);
+          }, &err), "files written, two deleted, one's space taken again: " + err);
+    w.refresh();
+    QAction *show = w.action(ui::DiscWindow::Act::ShowDeleted), *und = w.action(ui::DiscWindow::Act::Undelete);
+    CHECKQ(show && und && show->isCheckable() && !show->isChecked() && show->isEnabled() && !und->isEnabled(),
+           "Show deleted files: there, off; Undelete greyed");
+    ui::VolumePane *pane = w.pane();
+    auto deletedRows = [&] {
+        QVector<QTreeWidgetItem *> out;
+        QList<QTreeWidgetItem *> q;
+        for (int i = 0; i < pane->topLevelItemCount(); ++i) q << pane->topLevelItem(i);
+        while (!q.isEmpty()) {
+            QTreeWidgetItem *it = q.takeFirst();
+            if (ui::VolumePane::rowOf(it).isDeleted()) out << it;
+            for (int i = 0; i < it->childCount(); ++i) q << it->child(i);
+        }
+        return out;
+    };
+    CHECKQ(deletedRows().isEmpty(), "no deleted rows while it is off");
+    show->trigger();
+    QVector<QTreeWidgetItem *> rows = deletedRows();
+    CHECKQ(w.showingDeleted() && rows.size() == 2 && rows[0]->text(0) == "?ONE.TXT  (deleted)" && rows[1]->text(0) == "?OST.TXT  (deleted)",
+           QString("on: two greyed rows, %1").arg(rows.size() ? rows[0]->text(0) : QString()));
+    CHECKQ(!w.shown.isEmpty() && w.shown.last() == "2 deleted files shown", "the status line: " + w.shown.value(w.shown.size() - 1));
+    if (rows.size() == 2) {
+        CHECKQ(rows[0]->font(0).italic() && rows[0]->foreground(0).color() == pane->palette().color(QPalette::Disabled, QPalette::Text) &&
+                   rows[0]->toolTip(0) == "Deleted: it can be undeleted",
+               "greyed, in italics, its tooltip: " + rows[0]->toolTip(0));
+        CHECKQ(rows[1]->toolTip(0).startsWith("Deleted: it can't be undeleted: ") && rows[1]->toolTip(0).contains("now part of /SUB/TAKER.BIN"),
+               "the one whose space is taken says why: " + rows[1]->toolTip(0));
+        pane->clearSelection();
+        rows[0]->setSelected(true);
+        pane->setCurrentItem(rows[0]);
+        CHECKQ(w.selectedFiles().isEmpty() && und->isEnabled(), "a deleted row selected: no file selected (Delete, Extract leave it), Undelete enabled");
+        // the dialog
+        const QVector<fs::Deleted> l = w.deletedOf(0);
+        CHECKQ(l.size() == 2, "deletedOf: 2");
+        if (l.size() == 2) {
+            ui::UndeleteDialog dlg(&w, v, l[0]);
+            QLineEdit *name = dlg.findChild<QLineEdit *>();
+            QPushButton *ok = nullptr;
+            for (QPushButton *b : dlg.findChildren<QPushButton *>()) if (b->text() == "Undelete") ok = b;
+            CHECKQ(name && ok && name->text() == "?ONE.TXT" && !ok->isEnabled() && name->selectedText() == "?",
+                   "the dialog: the name with its ? selected, Undelete greyed until it is replaced");
+            if (name && ok) {
+                name->setText("KEEP.TXT");
+                CHECKQ(ok->isEnabled() && dlg.name() == "KEEP.TXT", "a valid name: Undelete enabled (a clash is the volume's to refuse)");
+                name->setText("A B.TXT");
+                CHECKQ(!ok->isEnabled(), "a name FAT can't hold: greyed");
+                name->setText("DONE.TXT");
+                CHECKQ(ok->isEnabled() && dlg.attrs().isEmpty() && !dlg.findChild<QSpinBox *>(), "no user number for FAT");
+            }
+            fs::Deleted cpm = l[0];
+            cpm.askName = false;
+            cpm.askUser = true;
+            cpm.user = 0;
+            cpm.name = "WS.COM";
+            ui::UndeleteDialog du(&w, v, cpm);
+            QSpinBox *user = du.findChild<QSpinBox *>();
+            CHECKQ(user && user->value() == 0 && user->maximum() == 31, "a lost user number: asked, 0 offered");
+            if (user) user->setValue(5);
+            CHECKQ(du.attrs().value("user").toInt() == 5, "and given");
+        }
+        const bool before = ui::DiscWindow::autoAnswer;
+        ui::DiscWindow::autoAnswer = true;
+        und->trigger();
+        QByteArray got;
+        CHECKQ(v->read(fs::Path({"XONE.TXT"}), &got, &err) && got == gone && v->check().ok(), "Undelete: ?ONE.TXT restored as XONE.TXT, the same bytes");
+        CHECKQ(w.shown.last() == "Undeleted ?ONE.TXT as /XONE.TXT" && w.selectedFiles().size() == 1 &&
+                   w.selectedFiles()[0].path == fs::Path({"XONE.TXT"}), "said, and the file selected: " + w.shown.last());
+        rows = deletedRows();
+        CHECKQ(rows.size() == 1 && rows[0]->text(0) == "?OST.TXT  (deleted)", "one deleted row left");
+        // one that can't be restored says why, and changes nothing
+        const device::Container::Snapshot snap = doc.disc().container()->snapshot();
+        if (!rows.isEmpty()) { pane->clearSelection(); rows[0]->setSelected(true); pane->setCurrentItem(rows[0]); }
+        und->trigger();
+        CHECKQ(w.shown.last().startsWith("Undelete: ?OST.TXT can't be undeleted: ") && doc.disc().container()->snapshot() == snap,
+               "?OST.TXT: refused, why said, nothing changed: " + w.shown.last());
+        // the map: a deleted file's sector offers Undelete
+        CHECKQ(doc.disc().transact([&](QString *e) { return v->remove(fs::Path({"KEEP.TXT"}), e); }, &err), "KEEP.TXT deleted");
+        w.refresh();
+        w.action(ui::DiscWindow::Act::DiscMap)->trigger();
+        ui::DiscMapWindow *m = w.discMapWindow();
+        int keepCell = -1, xone = -1;
+        if (m)
+            for (int i = 0; i < m->map().cells.size(); ++i) {
+                const int o = m->map().cells[i].owner;
+                if (o < 0) continue;
+                if (keepCell < 0 && m->map().owners[o].path == fs::Path({"?EEP.TXT"})) keepCell = i;
+                if (xone < 0 && m->map().owners[o].path == fs::Path({"XONE.TXT"})) xone = i;
+            }
+        CHECKQ(m && keepCell >= 0 && xone >= 0, "the map has ?EEP.TXT's sectors and XONE.TXT's");
+        if (m && keepCell >= 0 && xone >= 0) {
+            m->showCell(xone);
+            CHECKQ(!m->undeleteShown(), "a live file's sector: no Undelete button");
+            m->showCell(keepCell);
+            CHECKQ(m->undeleteShown(), "a deleted file's sector: Undelete...");
+            m->requestUndelete();
+            CHECKQ(v->read(fs::Path({"XEEP.TXT"}), &got, &err) && got == QByteArray(3000, 'k') && w.shown.last() == "Undeleted ?EEP.TXT as /XEEP.TXT",
+                   "from the map: restored as XEEP.TXT: " + w.shown.last());
+            m->close();
+        }
+        ui::DiscWindow::autoAnswer = before;
+        doc.readOnly = "test reason";
+        w.updateUi();
+        rows = deletedRows();
+        if (!rows.isEmpty()) { pane->clearSelection(); rows[0]->setSelected(true); }
+        CHECKQ(!und->isEnabled(), "read-only: Undelete greyed");
+        doc.readOnly.clear();
+    }
+    show->trigger();
+    CHECKQ(!w.showingDeleted() && deletedRows().isEmpty() && !und->isEnabled(), "off again: no deleted rows");
+    memvol::MemDocument mem;
+    MapWindow mw(&mem);
+    mw.action(ui::DiscWindow::Act::ShowDeleted)->trigger();
+    CHECKQ(mw.shown.value(mw.shown.size() - 1).startsWith("No undelete: ") && mw.shown.last().contains("keeps nothing to undelete a file from"),
+           "a filesystem with no undelete says so: " + mw.shown.value(mw.shown.size() - 1));
+
+    // the outline of the sector shown: a black ring and a white one, on a white (free) cell and a black (file) one
+    fs::UsageMap um;
+    fs::UsageTrack t;
+    for (int i = 0; i < 8; ++i) { t.ids << i; t.sizes << 256; um.cells << fs::UsageCell(); }
+    um.tracks << t;
+    um.cells[2].use = fs::Use::FreeBlank;
+    um.cells[5].use = fs::Use::File;
+    for (bool dark : {false, true}) {
+        ui::DiscMapGrid g;
+        QPalette pal = g.palette();
+        pal.setColor(QPalette::Window, dark ? QColor(0x20, 0x20, 0x20) : Qt::white);
+        pal.setColor(QPalette::Text, dark ? Qt::white : Qt::black);
+        g.setPalette(pal);
+        g.setMap(&um, {"V"}, {nullptr});
+        g.resize(400, 80);
+        for (int cell : {2, 5}) {
+            g.setCurrent(cell);
+            QImage img(g.size(), QImage::Format_ARGB32);
+            img.fill(pal.color(QPalette::Window));
+            g.render(&img);
+            const QRect r = g.rectOf(cell);
+            const QColor outer = img.pixelColor(r.left() + 1, r.center().y()), inner = img.pixelColor(r.left() + 3, r.center().y());
+            CHECKQ(outer == QColor(Qt::black) && inner == QColor(Qt::white),
+                   QString("%1 theme, %2 cell: the ring black outside (%3), white inside (%4)").arg(dark ? "dark" : "light")
+                       .arg(cell == 2 ? "free (white)" : "file").arg(outer.name(), inner.name()));
+        }
+    }
+}
+
 static void startupTests() {
     printf("== the start-up (step 6c)\n");
     CHECK(dw::xfer::dragDirPrefix("someprogram") == QDir::temp().filePath("someprogram-drag-"), "a program's drag folders");
@@ -1543,6 +1710,8 @@ int main(int argc, char **argv) {
     sixcTests();
     printf("== the disc map (core v1.7.0)\n");
     discMapTests();
+    printf("== undelete (core v1.8.0)\n");
+    undeleteTests();
     startupTests();
 
     printf(failures ? "%d FAILURES\n" : "all ok\n", failures);

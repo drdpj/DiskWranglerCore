@@ -195,6 +195,12 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_executable(clitest tests/clitest.cpp)
     target_link_libraries(clitest DiskWrangler::Cli DiskWrangler::Fat)
     add_test(NAME clitest COMMAND clitest)
+    # Undelete on FAT against an independent reader, on discs mtools makes and deletes files on (needs mtools and
+    # dosfstools, as test-protocol.md section 1 installs).
+    if(Python3_FOUND)
+        add_test(NAME fatundelete COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/fat_undelete_check.py
+                 real $<TARGET_FILE:clitest> ${CMAKE_CURRENT_BINARY_DIR}/fatundelete)
+    endif()
     foreach(t uitest xfertest)
         add_executable(${t} tests/${t}.cpp)
         target_link_libraries(${t} DiskWrangler::Core)

@@ -86,6 +86,7 @@ public:
         NewWindow, NewImage, Open, Save, SaveAs, Revert, Close, Quit,
         View, Extract, AddFiles, AddFolder, Copy, Paste, Rename, Properties, Delete, NewDirectory,
         DiscMap, ClearUnused,            // core v1.7.0: the disc map window, clearing unused space
+        ShowDeleted, Undelete,           // core v1.8.0: View > Show deleted files (checkable), Undelete
     };
     struct ActionSpec {
         QString text;                    // menu text with its & ("E&xtract to folder..."); empty: no such action
@@ -204,6 +205,17 @@ public:
     // Selects a file of the disc in its pane (the tab made current), as a click on the map does. false: no row for it.
     bool selectItem(int mount, const fs::Path &path);
 
+    // ----- undelete (core v1.8.0)
+    // Whether the panes show deleted files (View > Show deleted files; off in a new window).
+    bool showingDeleted() const { return m_showDeleted; }
+    void setShowDeleted(bool on);
+    // The deleted files of a mount, as Volume::deleted gave them at the last refresh (empty when not shown).
+    QVector<fs::Deleted> deletedOf(int mount) const { readDeleted(); return m_deleted.value(mount); }
+    // Undelete without the dialog: Volume::undelete in one transaction, then refreshChanged({mount}) and the file
+    // restored selected. *where: its path now. Writable, else "read-only: <reason>". false: nothing was changed (err).
+    bool undeleteFile(int mount, const fs::Deleted &d, const QString &name, const fs::AttrValues &attrs, QString *err,
+                      fs::Path *where = nullptr);
+
     // ----- importing (importsession.h): Add files, drops, Paste and drops from another window all end here
     // Imports items into dir of mount through an ImportSession with the program's importHooks(mount) (the conflict
     // question is askReplace, answered Replace under autoAnswer), then refreshChanged({mount}) and importSummary().
@@ -281,6 +293,12 @@ public slots:
     // Clear unused space: the kit's dialog (fill byte, deleted entries; what it will change), then clearUnusedSpace.
     // Under autoAnswer: E5, deleted entries erased, no dialog.
     virtual void clearUnused();
+    // Undelete: the deleted file selected (one row) restored through the kit's dialog (UndeleteDialog: the name when
+    // a character of it is lost, the user number when that is; ui/discmap.h), then undeleteFile. One that can't be
+    // restored says why. Under autoAnswer: no dialog, a lost character given as 'X', the user number offered.
+    virtual void undeleteSelected();
+    // The same for a deleted file the map's Undelete button names (an owner of its map), or for d.
+    void undeleteDeleted(int mount, const fs::Deleted &d);
 
     // New window: createWindow().
     virtual void newWindow() { createWindow(); }
@@ -323,6 +341,8 @@ protected:
     // ----- hooks: rows (PaneHost). Defaults: the mount's title; the entry's name in column 0.
     QString rootLabel(int mount) const override;
     void decorateRow(QTreeWidgetItem *row, int mount, const fs::Path &path, const fs::Entry *entry) const override;
+    // View > Show deleted files: the list refresh() read (null when off, or for a mount with none to show).
+    const QVector<fs::Deleted> *deletedFiles(int mount) const override;
     // The files under a folder, user area or (dir empty) root of mount, in the order the selection gives them.
     // Default: Volume::list, depth first.
     virtual void filesUnder(int mount, const fs::Path &dir, QVector<fs::Path> *out) const;
@@ -458,6 +478,19 @@ private:
     bool exportEntry(const fs::Volume *v, const fs::Path &path, const fs::Entry &e, TransferItem *t, QString *err, int depth) const;
     void updateDiscMap();
     bool discMapAvailable(bool forWriting) const;
+    void undeleteFromMap(int owner);
+    bool m_showDeleted = false;
+    // mount -> its deleted files, read when the panes first ask after the disc changed (the staging, the container,
+    // its path or the mounts differ from when they were read, or refresh() ran)
+    mutable QHash<int, QVector<fs::Deleted>> m_deleted;
+    mutable struct DeletedStamp {
+        const void *container = nullptr;
+        QString path;
+        int mounts = -1;
+        device::Container::Snapshot staged;
+        bool valid = false;
+    } m_deletedStamp;
+    void readDeleted() const;
     QHash<int, QAction *> m_actions;
     QPointer<DiscMapWindow> m_mapWin;
     struct MapStamp {

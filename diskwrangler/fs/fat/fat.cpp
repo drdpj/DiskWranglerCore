@@ -804,5 +804,118 @@ bool Volume::eraseDeleted(int *entries, QString *err) {
     return ok;
 }
 
+// ------------------------------------------------------------- undelete
+
+QHash<quint32, QString> Volume::clusterOwners() const {
+    QHash<quint32, QString> owners;
+    auto own = [&](quint32 start, const fs::Path &path) {
+        QVector<quint32> ch;
+        QString e;
+        chain(start, &ch, &e);               // as far as it goes
+        for (quint32 c : ch) if (!owners.contains(c)) owners.insert(c, "/" + path.toString('/'));
+    };
+    walkDirs([&](quint32 dir, const fs::Path &path, const QVector<Region> &, const QByteArray &data) {
+        if (dir != 0) own(dir, path);
+        for (int i = 0; i + 32 <= data.size(); i += 32) {
+            const char *p = data.constData() + i;
+            const quint8 f = quint8(p[0]);
+            if (f == 0) break;
+            if (f == 0xE5 || (p[11] & 0x0F) == 0x0F || (p[11] & 0x08)) continue;
+            const DEntry d = parseEntry(p);
+            if (!d.isDir() && d.cluster >= 2) own(d.cluster, path.child(d.name));
+        }
+    });
+    return owners;
+}
+
+QString Volume::clustersGone(quint32 start, quint32 n, const QHash<quint32, QString> &owners) const {
+    if (n == 0) return QString();
+    if (start < 2 || start + n - 1 > maxCluster())
+        return QString("its clusters %1 to %2 run past the end of the disc").arg(start).arg(start + n - 1);
+    QStringList parts;
+    quint32 c = start;
+    while (c < start + n) {
+        if (fatGet(c) == 0) { ++c; continue; }
+        const QString who = owners.value(c);
+        quint32 e = c;
+        while (e + 1 < start + n && fatGet(e + 1) != 0 && owners.value(e + 1) == who) ++e;
+        const quint64 s0 = clusterOff(c) / m_bps, s1 = (clusterOff(e) + clusterBytes()) / m_bps - 1;
+        const QString where = c == e ? QString("cluster %1 (sectors %2 to %3)").arg(c).arg(s0).arg(s1)
+                                     : QString("clusters %1 to %2 (sectors %3 to %4)").arg(c).arg(e).arg(s0).arg(s1);
+        const QString what = who.isEmpty() ? (isBad(fatGet(c)) ? QString("marked bad") : QString("in use"))
+                                           : QString("now part of %1").arg(who);
+        parts << QString("%1 %2 %3").arg(where, c == e ? "is" : "are", what);
+        c = e + 1;
+    }
+    return parts.join("; ");
+}
+
+QVector<fs::Deleted> Volume::deletedFiles() const {
+    QVector<fs::Deleted> out;
+    if (!m_lin) return out;
+    const QHash<quint32, QString> owners = clusterOwners();
+    walkDirs([&](quint32 dir, const fs::Path &path, const QVector<Region> &, const QByteArray &data) {
+        for (int i = 0; i + 32 <= data.size(); i += 32) {
+            const char *p = data.constData() + i;
+            const quint8 first = quint8(p[0]);
+            if (first == 0) break;
+            if (first != 0xE5 || (p[11] & 0x0F) == 0x0F || (p[11] & 0x08)) continue;
+            QByteArray b(p, 8);
+            b[0] = '?';
+            const QString base = QString::fromLatin1(b).trimmed(), ext = QString::fromLatin1(p + 8, 3).trimmed();
+            if (base.size() < 1) continue;
+            const DEntry d = parseEntry(p);
+            fs::Deleted x;
+            x.dir = path;
+            x.name = ext.isEmpty() ? base : base + "." + ext;
+            x.owner = path.child(x.name);
+            x.key = QString("%1:%2:%3").arg(dir).arg(i / 32).arg(QString::fromLatin1(QByteArray(p, 32).toHex()));
+            x.size = d.isDir() ? 0 : d.size;
+            x.modified = d.when();
+            x.askName = true;
+            const quint32 n = d.isDir() ? 1 : (d.size + clusterBytes() - 1) / clusterBytes();
+            x.units = int(n * m_spc);
+            if (d.isDir()) x.why = "a deleted directory is not restored";
+            else if (d.size > 0 && d.cluster < 2) x.why = "its entry names no cluster";
+            else x.why = clustersGone(d.cluster, n, owners);
+            x.restorable = x.why.isEmpty();
+            out.append(x);
+        }
+    });
+    return out;
+}
+
+bool Volume::undelete(const QString &key, const QString &name, QString *err) {
+    if (!canWrite(err)) return false;
+    const QStringList k = key.split(':');
+    bool ok1 = false, ok2 = false;
+    const quint32 dir = k.value(0).toUInt(&ok1);
+    const int slot = k.value(1).toInt(&ok2);
+    const QByteArray was = QByteArray::fromHex(k.value(2).toLatin1());
+    if (k.size() != 3 || !ok1 || !ok2 || was.size() != 32) { *err = "not a deleted entry of this volume"; return false; }
+    QVector<Region> rg;
+    QByteArray dd;
+    if (!dirRegions(dir, &rg, err) || !readRegions(rg, &dd, err)) return false;
+    if (slot < 0 || (slot + 1) * 32 > dd.size() || dd.mid(slot * 32, 32) != was) {
+        *err = "its directory entry has changed since it was listed";
+        return false;
+    }
+    const DEntry d = parseEntry(was.constData());
+    if (d.isDir()) { *err = "a deleted directory is not restored"; return false; }
+    QByteArray raw;
+    QString why;
+    if (!toRaw(name, &raw, &why)) { *err = QString("'%1': %2").arg(name, why); return false; }
+    if (findActive(dd, raw) >= 0) { *err = QString("'%1' already exists").arg(name); return false; }
+    const quint32 n = (d.size + clusterBytes() - 1) / clusterBytes();
+    if (n > 0 && d.cluster < 2) { *err = "its entry names no cluster"; return false; }
+    const QString gone = clustersGone(d.cluster, n, n ? clusterOwners() : QHash<quint32, QString>());
+    if (!gone.isEmpty()) { *err = "it can't be restored whole: " + gone; return false; }
+    for (quint32 i = 0; i < n; ++i) fatSet(d.cluster + i, i + 1 < n ? d.cluster + i + 1 : eocValue());
+    QByteArray e = was;
+    memcpy(e.data(), raw.constData(), 11);
+    if (n == 0) p16(e.data() + 26, 0);
+    return wr(slotOffset(rg, slot), e, err) && flushFat(err);
+}
+
 } // namespace fat
 } // namespace dw

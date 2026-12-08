@@ -56,6 +56,7 @@ PaneRow VolumePane::rowOf(const QTreeWidgetItem *it) {
     const int k = it->data(0, RoleNode).toInt();
     r.root = k < 0;
     r.kind = k < 0 ? fs::NodeKind::Dir : fs::NodeKind(k);
+    if (it->data(0, RoleDeleted).isValid()) r.deleted = it->data(0, RoleDeleted).toInt();
     return r;
 }
 
@@ -154,6 +155,34 @@ void VolumePane::addChildren(QTreeWidgetItem *parent, int mount, const fs::Path 
         if (m_host->listChildren(mount, p, p.parts.size())) addChildren(it, mount, p);
         const QString k = key(mount, p);
         it->setExpanded(m_expanded.contains(k) ? m_expanded.value(k) : m_layout.expand == PaneLayout::ExpandAll);
+    }
+    addDeleted(parent, mount, dir);
+}
+
+void VolumePane::addDeleted(QTreeWidgetItem *parent, int mount, const fs::Path &dir) {
+    const QVector<fs::Deleted> *l = m_host->deletedFiles(mount);
+    if (!l) return;
+    int sizeCol = -1;
+    for (int c = 1; c < m_layout.columns.size() && sizeCol < 0; ++c)
+        if (m_layout.columns[c].label == "Size" || m_layout.columns[c].label == "Length") sizeCol = c;
+    for (int i = 0; i < l->size(); ++i) {
+        const fs::Deleted &d = (*l)[i];
+        if (!(d.dir == dir)) continue;
+        auto *it = new QTreeWidgetItem(parent);
+        setKitRoles(it, mount, dir.child(d.text), int(fs::NodeKind::File));
+        it->setData(0, RoleDeleted, i);
+        it->setText(0, d.name + "  (deleted)");
+        if (sizeCol >= 0) setNumCell(it, sizeCol, QString::number(d.size));
+        const QString tip = d.restorable ? QString("Deleted: it can be undeleted") : "Deleted: it can't be undeleted: " + d.why;
+        QFont f = font();
+        f.setItalic(true);
+        const QColor grey = palette().color(QPalette::Disabled, QPalette::Text);
+        for (int c = 0; c < columnCount(); ++c) {
+            it->setForeground(c, grey);
+            it->setFont(c, f);
+            it->setToolTip(c, tip);
+        }
+        m_host->decorateDeletedRow(it, mount, d);
     }
 }
 

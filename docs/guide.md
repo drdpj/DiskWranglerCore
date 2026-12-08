@@ -121,6 +121,11 @@ What to fill in:
   directory, map, each file's, lost, free with the bytes a wipe must keep, a deleted file's) and `eraseDeleted()`
   (clear deleted entries without hiding a live one behind a never-used slot). Without them the map shows the volume's
   sectors as outside it and clearing leaves it alone. A volume inside a file of another is a `Mount::nested` mount.
+- Undelete (core v1.8.0): `canUndelete(why)`, `deleted()` (each deleted file: whether every sector it needs is still
+  free, or why not; what was lost and must be asked for; `owner`, the map's path for its sectors, so the map can
+  offer it) and `undelete(d, name, attrs)`, all or nothing. Without them the window and `ls --deleted` say the
+  filesystem keeps nothing to undelete a file from; a filesystem that can't restore anything but still knows of
+  deleted names (UniFLEX) returns false from `canUndelete`, saying why, and may list them as not restorable.
 - Where the filesystem has its own path syntax, `parsePath` / `displayPath` (DFS: `A.PROG`). Where an incoming item
   needs placing by rules of its own, `placeIncoming` (ADFS puts DFS letters in subdirectories). Levels that aren't
   directories (CP/M user areas) are `NodeKind::Namespace`.

@@ -536,6 +536,88 @@ int main(int argc, char **argv) {
         CHECK(m.cells[0].use == fs::Use::Outside, "no mounts: every sector outside");
     }
 
+    printf("Undelete: FAT (core v1.8.0)\n");
+    {
+        spit(d + "/u.img", blankPc720());
+        device::Container c;
+        CHECK(c.open(d + "/u.img", &err), "open");
+        c.setRawPadding(0, 0);
+        device::Linear lin(&c);
+        auto fv = std::make_shared<fat::Volume>();
+        CHECK(fv->attach(&lin, 0, 737280, &err), "attach: " + err);
+        auto vol = std::make_shared<fat::FsVolume>(fv);
+        fs::Disc fd(&c);
+        fd.addMount({"DOS", vol});
+        auto data = [](char ch, int n) { QByteArray b(n, 0); for (int i = 0; i < n; ++i) b[i] = char(ch + i % 7); return b; };
+        const QByteArray aaa = data('A', 3000), bbb = data('B', 2100), ccc = data('C', 1025);
+        CHECK(vol->write(fs::Path(), "AAA.TXT", aaa, {}, QDateTime(), false, &err) &&
+                  vol->write(fs::Path(), "BBB.TXT", bbb, {}, QDateTime(), false, &err) &&
+                  vol->write(fs::Path(), "CCC.TXT", ccc, {}, QDateTime(), false, &err) &&
+                  vol->write(fs::Path(), "EMPTY.TXT", QByteArray(), {}, QDateTime(), false, &err) &&
+                  vol->mkdir(fs::Path(), "SUB", &err) &&
+                  vol->write(fs::Path({"SUB"}), "IN.DAT", data('i', 700), {}, QDateTime(), false, &err), "files: " + err);
+        CHECK(vol->remove(fs::Path({"SUB", "IN.DAT"}), &err) && vol->remove(fs::Path({"AAA.TXT"}), &err) &&
+                  vol->remove(fs::Path({"CCC.TXT"}), &err) && vol->remove(fs::Path({"EMPTY.TXT"}), &err),
+              "delete SUB/IN.DAT, AAA.TXT, CCC.TXT, EMPTY.TXT: " + err);
+        QString why;
+        CHECK(vol->canUndelete(&why), "FAT can undelete");
+        auto find = [&](const QString &text) {
+            for (const fs::Deleted &x : vol->deleted()) if (x.text == text) return x;
+            return fs::Deleted();
+        };
+        QVector<fs::Deleted> l = vol->deleted();
+        QStringList texts;
+        for (const fs::Deleted &x : l) texts << x.text + (x.restorable ? "" : "!");
+        CHECK(texts == QStringList({"/?AA.TXT", "/?CC.TXT", "/?MPTY.TXT", "/SUB/?N.DAT"}), "deleted: " + texts.join(", "));
+        fs::Deleted a = find("/?AA.TXT");
+        CHECK(a.restorable && a.askName && !a.askUser && a.size == 3000 && a.units == 6 && a.owner == fs::Path({"?AA.TXT"}),
+              QString("?AA.TXT: 3000 bytes, 3 clusters of 2 sectors, the first character asked (%1 units)").arg(a.units));
+        // the map names its sectors the same way
+        fs::UsageMap m;
+        fd.usage(&m, &err);
+        CHECK(ownerNamed(m, "?AA.TXT") >= 0 && m.owners[ownerNamed(m, "?AA.TXT")].path == a.owner, "the map's owner is the deleted file's");
+        // refused: a '?' left in, a name that exists, a changed entry; nothing staged by any of them
+        const device::Container::Snapshot before = c.snapshot();
+        CHECK(!fd.transact([&](QString *e) { return vol->undelete(a, "?AA.TXT", {}, e); }, &err), "a name with '?' is refused: " + err);
+        CHECK(!fd.transact([&](QString *e) { return vol->undelete(a, "BBB.TXT", {}, e); }, &err) && err.contains("already exists"),
+              "a name a live file has is refused: " + err);
+        fs::Deleted stale = a;
+        stale.key.replace(stale.key.size() - 8, 8, "ffffffff");      // the entry's size as it isn't
+        CHECK(!fd.transact([&](QString *e) { return vol->undelete(stale, "AAA.TXT", {}, e); }, &err) && err.contains("changed"),
+              "an entry that has changed since it was listed is refused: " + err);
+        CHECK(c.snapshot() == before, "nothing staged by the refusals");
+        // restored
+        fs::Path where;
+        CHECK(fd.transact([&](QString *e) { return vol->undelete(a, "aaa.txt", {}, e, &where); }, &err), "undelete ?AA.TXT as aaa.txt: " + err);
+        QByteArray got;
+        CHECK(where == fs::Path({"AAA.TXT"}) && vol->read(where, &got, &err) && got == aaa, "AAA.TXT reads back the same");
+        CHECK(vol->check().ok(), "check is clean: " + vol->check().errors.join("; "));
+        CHECK(find("/?AA.TXT").text.isEmpty(), "no longer listed as deleted");
+        fs::Deleted e0 = find("/?MPTY.TXT");
+        CHECK(e0.restorable && fd.transact([&](QString *e) { return vol->undelete(e0, "EMPTY.TXT", {}, e); }, &err) &&
+                  vol->read(fs::Path({"EMPTY.TXT"}), &got, &err) && got.isEmpty() && vol->check().ok(), "an empty file: " + err);
+        fs::Deleted in = find("/SUB/?N.DAT");
+        CHECK(in.restorable && in.dir == fs::Path({"SUB"}) && fd.transact([&](QString *e) { return vol->undelete(in, "IN.DAT", {}, e); }, &err) &&
+                  vol->read(fs::Path({"SUB", "IN.DAT"}), &got, &err) && got == data('i', 700), "a file in a subdirectory: " + err);
+        // space reused: CCC.TXT's clusters taken by a new file (in SUB, so that CCC.TXT's slot in the root stays)
+        CHECK(vol->write(fs::Path({"SUB"}), "NEW.DAT", data('N', 4000), {}, QDateTime(), false, &err), "a new file takes the first free clusters: " + err);
+        fs::Deleted cc = find("/?CC.TXT");
+        CHECK(!cc.restorable && cc.why.contains("now part of /SUB/NEW.DAT") && cc.why.contains("sectors"),
+              "?CC.TXT's space is reused: " + cc.why);
+        const device::Container::Snapshot before2 = c.snapshot();
+        CHECK(!fd.transact([&](QString *e) { return vol->undelete(cc, "CCC.TXT", {}, e); }, &err) && err.contains("NEW.DAT"),
+              "undelete refuses, naming the sectors that are gone: " + err);
+        CHECK(c.snapshot() == before2, "nothing half-restored");
+        // a deleted directory is listed and not restored
+        CHECK(vol->remove(fs::Path({"SUB"}), &err), "delete SUB: " + err);
+        fs::Deleted sub = find("/?UB");
+        CHECK(!sub.text.isEmpty() && !sub.restorable && sub.why.contains("directory"), "?UB, a directory: " + sub.why);
+        // other filesystems: none by default
+        auto dv = std::make_shared<dfs::Volume>(std::make_shared<dfs::Disc>());
+        CHECK(!dv->canUndelete(&why) && why == "DFS keeps nothing to undelete a file from" && dv->deleted().isEmpty() &&
+                  !dv->undelete(fs::Deleted(), "X", {}, &err) && err == why, "DFS: no undelete, and why: " + why);
+    }
+
     printf("\n%s\n", failures ? qPrintable(QString("%1 FAILED").arg(failures)) : "ALL PASSED");
     return failures ? 1 : 0;
 }

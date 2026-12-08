@@ -293,6 +293,29 @@ Two deliberate gaps:
   dialog: fill byte, E5 to start with, and deleted entries, on by default). A program shows them by giving their
   texts in `actionSpec`.
 
+## Undelete
+
+(Core v1.8.0; plan `design/plan/discmap.md`, series `undelete`.) A filesystem that keeps enough of a deleted file
+restores it; one that keeps nothing says why.
+
+- **The interface** (`fs/volume.h`): `Volume::canUndelete(why)` (default false: "<FS> keeps nothing to undelete a file
+  from"), `deleted()` (default none) and `undelete(d, name, attrs, err, where)` (default refused). A `Deleted` says where
+  the file was, its name as far as it is known (`?` for a lost character), how a command line names it (`text`,
+  unique on the volume), the map's owner path for its sectors (`owner`), its size, and whether it can be restored:
+  every sector it needs still free and claimed by nothing else, or `why` not, naming the sectors that are gone and
+  what holds them now. What the filesystem lost is asked for: the name (`askName`: FAT, FLEX), the user number
+  (`askUser`: CP/M). `key` is the volume's own reference to its entries; `undelete` finds them again by it and refuses
+  if they changed. All or nothing, inside `Disc::transact` as every change, so Revert undoes it and Save writes it.
+- **FAT** (the core's module): a deleted entry (E5) before its directory's end, as the usual DOS tools see it: the
+  clusters from its start cluster on, contiguous, enough for its size, all still free; restored by chaining them in
+  the FAT and giving the entry its name. A deleted directory is listed and not restored.
+- **Front ends**: `ls --deleted` and `undelete` (docs/cli.md); in the window kit, `Act::ShowDeleted` (checkable:
+  each pane lists the deleted files after the files of their directory, greyed and in italics, "(deleted)" after the
+  name, the tooltip saying whether it can be undeleted; such a row is no file: `PaneRow::deleted`), `Act::Undelete`
+  (one deleted row: `UndeleteDialog`, in `ui/discmap.h`, asks what was lost; one that can't be restored says why), and
+  the map window's Undelete... button beside a deleted file's sector. The map's outline of the sector shown is a
+  black ring with a white one inside, so it shows on every kind's colour in a light theme or a dark one.
+
 ## Detection, transfer and viewers
 
 Detection, cross-disc copying and file viewing all become registries that plug-ins add to; the core runs them and the apps supply the knowledge.
@@ -1023,3 +1046,10 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    sector: free sectors the fill byte, every other one unchanged but directories, files read the same, a clean check,
    a second wipe idle), `clitest` and `uitest` sections. Nothing a program shows changes until it gives the two
    actions their texts. `DW_CORE_VERSION` is 1.7.0.
+11. **Undelete (core v1.8.0, series `undelete`).** The owner asked for deleted files to be restored where the
+   filesystem leaves enough (plan `discmap.md`). `Volume::canUndelete`, `deleted`, `undelete` and `fs::Deleted`;
+   FAT's undelete; `ls --deleted` and `undelete`; the kit's Show deleted files, Undelete, `UndeleteDialog` and the
+   map's Undelete button; the map's outline of the sector shown (owner, 8 Dec 2026: drawn in the palette's text
+   colour, it vanished on a white cell in a dark theme). See "Undelete" above. Tests: `usagetest`, `clitest` and
+   `uitest` sections, `fatundelete` (`tests/fat_undelete_check.py`: an independent reader, and discs mtools makes and
+   deletes files on, undeleted and read back by mtools, `fsck.fat -n` clean). `DW_CORE_VERSION` is 1.8.0.

@@ -23,6 +23,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QHash>
 #include <QSet>
 #include <QVector>
 #include <functional>
@@ -128,6 +129,14 @@ public:
     // used (00) one count, as DOS's search stops there; a deleted slot before the last live entry keeps its E5 with
     // the other 31 bytes zeroed; any slot after the last live entry becomes all zeros. *entries: slots changed.
     bool eraseDeleted(int *entries, QString *err);
+    // Undelete (core v1.8.0), as the usual DOS tools do it: a deleted file entry (first byte E5) in a directory the
+    // walk reaches, before the directory's first never-used slot, whose first character is lost (askName). The FAT
+    // chain is gone, so its data is taken to be the clusters from its start cluster on, contiguous, enough for its
+    // size; it can be restored when every one of them is still free. A directory is listed and not restored. The
+    // paths are as FsVolume names them; text is left to it. key: the directory, the slot and the entry's 32 bytes.
+    QVector<fs::Deleted> deletedFiles() const;
+    // Restores the entry key names (refused if it has changed) as name, the clusters chained in the FAT.
+    bool undelete(const QString &key, const QString &name, QString *err);
 
     static bool validName(const QString &name, QString *why);
     static QString fromHost(const QString &hostName, bool directory = false);   // -> valid 8.3 name
@@ -151,6 +160,11 @@ private:
     quint64 rootOff() const { return quint64(m_res + m_nfats * m_spf) * m_bps; }
 
     bool chain(quint32 start, QVector<quint32> *out, QString *err) const;
+    // Which file or directory each cluster in use belongs to ("/GAMES/ELITE.COM"), from the walk of the directories.
+    QHash<quint32, QString> clusterOwners() const;
+    // Why the clusters [start, start + n) can't be taken back: those that aren't free, and whose they are. Empty: all
+    // free.
+    QString clustersGone(quint32 start, quint32 n, const QHash<quint32, QString> &owners) const;
     // Every directory that can be reached from the root, the root first: its cluster (0 the root), path, regions and
     // bytes. A directory that loops or can't be read is skipped.
     void walkDirs(const std::function<void(quint32, const fs::Path &, const QVector<Region> &, const QByteArray &)> &f) const;

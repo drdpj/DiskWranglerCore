@@ -101,6 +101,7 @@ void DiscWindow::setupKit() {
         {Act::Properties, &DiscWindow::editProperties}, {Act::Delete, &DiscWindow::deleteSelected},
         {Act::NewDirectory, &DiscWindow::newDirectory},
         {Act::DiscMap, &DiscWindow::showDiscMap}, {Act::ClearUnused, &DiscWindow::clearUnused},
+        {Act::Undelete, &DiscWindow::undeleteSelected},
     };
     auto make = [this](Act a) -> QAction * {
         const ActionSpec s = actionSpec(a);
@@ -117,6 +118,11 @@ void DiscWindow::setupKit() {
     if (QAction *x = make(Act::Save)) connect(x, &QAction::triggered, this, [this] { save(); });
     if (QAction *x = make(Act::Close)) connect(x, &QAction::triggered, this, &QWidget::close);
     if (QAction *x = make(Act::Quit)) connect(x, &QAction::triggered, qApp, &QApplication::closeAllWindows);
+    if (QAction *x = make(Act::ShowDeleted)) {
+        x->setCheckable(true);
+        x->setChecked(m_showDeleted);
+        connect(x, &QAction::toggled, this, &DiscWindow::setShowDeleted);
+    }
     connect(QApplication::clipboard(), &QClipboard::dataChanged, this, &DiscWindow::updateUi);
 }
 
@@ -267,6 +273,7 @@ void DiscWindow::updateTabs() {
 }
 
 void DiscWindow::refresh() {
+    m_deletedStamp.valid = false;
     const fs::Disc *disc = paneDisc();
     updateTabs();
     for (int i = 0; i < m_panes.size(); ++i) {
@@ -300,6 +307,7 @@ QVector<PaneRow> DiscWindow::selectedRows() const {
 QVector<DiscWindow::Item> DiscWindow::selectedFiles() const {
     QVector<Item> v;
     for (const PaneRow &r : selectedRows()) {
+        if (r.isDeleted()) continue;                     // not a file of the disc (Undelete acts on it)
         if (r.isFile()) { v << Item(r.mount, r.path); continue; }
         QVector<fs::Path> under;
         filesUnder(r.mount, r.path, &under);
@@ -355,7 +363,19 @@ void DiscWindow::updateUi() {
     // the disc map's two, here, not in updateActions: a program that replaces that without calling it still gets them
     for (Act a : {Act::DiscMap, Act::ClearUnused})
         if (QAction *x = action(a)) x->setEnabled(discMapAvailable(a == Act::ClearUnused));
-    if (m_mapWin) m_mapWin->setClearEnabled(discMapAvailable(true));
+    if (m_mapWin) {
+        m_mapWin->setClearEnabled(discMapAvailable(true));
+        m_mapWin->setUndeleteEnabled(discMapAvailable(true));
+    }
+    // undelete's two, here for the same reason
+    {
+        const app::Document *d = document();
+        const bool have = d && d->isOpen() && !d->disc().mounts().isEmpty();
+        const QVector<PaneRow> rows = selectedRows();
+        if (QAction *x = action(Act::ShowDeleted)) x->setEnabled(have);
+        if (QAction *x = action(Act::Undelete))
+            x->setEnabled(have && m_showDeleted && rows.size() == 1 && rows.first().isDeleted() && writable(rows.first().mount));
+    }
     setWindowTitle(title());
     presentStatus(statusVariants());
     updateDiscMap();
@@ -378,6 +398,7 @@ void DiscWindow::showDiscMap() {
         m_mapWin = new DiscMapWindow(this, QString());
         m_mapWin->setAttribute(Qt::WA_DeleteOnClose);
         connect(m_mapWin, &DiscMapWindow::clearRequested, this, &DiscWindow::clearUnused);
+        connect(m_mapWin, &DiscMapWindow::undeleteRequested, this, &DiscWindow::undeleteFromMap);
         connect(m_mapWin, &DiscMapWindow::ownerClicked, this, [this](int o) {
             if (!m_mapWin || o < 0 || o >= m_mapWin->map().owners.size()) return;
             const fs::UsageOwner &w = m_mapWin->map().owners[o];
@@ -442,6 +463,137 @@ bool DiscWindow::selectItem(int mount, const fs::Path &path) {
         return true;
     }
     return false;
+}
+
+// ------------------------------------------------------------------------------------------- undelete
+
+void DiscWindow::setShowDeleted(bool on) {
+    if (on == m_showDeleted) return;
+    m_showDeleted = on;
+    if (QAction *x = action(Act::ShowDeleted)) {
+        const QSignalBlocker b(x);
+        x->setChecked(on);
+    }
+    m_deletedStamp.valid = false;
+    refresh();
+    if (!on) return;
+    // say so where a filesystem can't undelete at all (UniFLEX), or nothing was found
+    const app::Document *d = document();
+    if (!d || !d->isOpen()) return;
+    QStringList none;
+    int n = 0;
+    for (int m = 0; m < d->disc().mounts().size(); ++m) {
+        const fs::Volume *v = d->disc().volume(m);
+        if (!v) continue;
+        QString why;
+        if (!v->canUndelete(&why)) none << (d->disc().mounts().size() > 1 ? d->mountTitle(m) + ": " : QString()) + why;
+        n += deletedOf(m).size();
+    }
+    if (!none.isEmpty()) showMessage("No undelete: " + none.join("; "));
+    else showMessage(n == 0 ? QString("No deleted files found") : QString("%1 deleted file%2 shown").arg(n).arg(n == 1 ? "" : "s"));
+}
+
+void DiscWindow::readDeleted() const {
+    const app::Document *d = document();
+    DeletedStamp now;
+    if (d && d->isOpen()) {
+        now.mounts = d->disc().mounts().size();
+        if (const device::Container *c = d->disc().container()) {
+            now.container = c;
+            now.path = c->path();
+            now.staged = c->snapshot();
+        }
+        now.valid = true;
+    }
+    if (m_deletedStamp.valid && now.valid && now.container == m_deletedStamp.container && now.path == m_deletedStamp.path &&
+        now.mounts == m_deletedStamp.mounts && now.staged == m_deletedStamp.staged)
+        return;
+    m_deleted.clear();
+    if (now.valid && m_showDeleted)
+        for (int m = 0; m < now.mounts; ++m)
+            if (const fs::Volume *v = d->disc().volume(m)) m_deleted.insert(m, v->deleted());
+    m_deletedStamp = now;
+    m_deletedStamp.valid = now.valid && m_showDeleted;
+}
+
+const QVector<fs::Deleted> *DiscWindow::deletedFiles(int mount) const {
+    if (!m_showDeleted) return nullptr;
+    readDeleted();
+    auto it = m_deleted.constFind(mount);
+    return it == m_deleted.constEnd() || it->isEmpty() ? nullptr : &*it;
+}
+
+bool DiscWindow::undeleteFile(int mount, const fs::Deleted &d, const QString &name, const fs::AttrValues &attrs,
+                              QString *err, fs::Path *where) {
+    app::Document *doc = document();
+    if (!doc || !doc->isOpen()) { *err = "no disc"; return false; }
+    const QString ro = readOnlyReason(mount);
+    if (!ro.isEmpty()) { *err = "read-only: " + ro; return false; }
+    fs::Volume *v = doc->disc().volume(mount);
+    if (!v) { *err = "no such volume"; return false; }
+    fs::Path at;
+    if (!doc->disc().transact([&](QString *e) { return v->undelete(d, name, attrs, e, &at); }, err)) return false;
+    m_deletedStamp.valid = false;
+    refreshChanged({mount});
+    selectItem(mount, at);
+    if (where) *where = at;
+    return true;
+}
+
+void DiscWindow::undeleteDeleted(int mount, const fs::Deleted &d) {
+    app::Document *doc = document();
+    if (!doc || !doc->isOpen() || !doc->disc().volume(mount)) return;
+    if (!d.restorable) { message("Undelete", QString("%1 can't be undeleted: %2").arg(d.name, d.why)); return; }
+    const QString ro = readOnlyReason(mount);
+    if (!ro.isEmpty()) { message("Undelete", "Nothing was changed: read-only: " + ro); return; }
+    QString name = d.name;
+    fs::AttrValues attrs;
+    if (d.askUser) attrs["user"] = d.user;
+    if (autoAnswer) {
+        name.replace('?', 'X');
+    } else {
+        UndeleteDialog dlg(m_mapWin && m_mapWin->isActiveWindow() ? static_cast<QWidget *>(m_mapWin) : this,
+                           doc->disc().volume(mount), d);
+        if (dlg.exec() != QDialog::Accepted) return;
+        name = dlg.name();
+        attrs = dlg.attrs();
+    }
+    QString err;
+    fs::Path at;
+    if (!undeleteFile(mount, d, name, attrs, &err, &at)) { message("Undelete", "Nothing was changed: " + err); return; }
+    showMessage(QString("Undeleted %1 as %2").arg(d.name, doc->disc().volume(mount)->displayPath(at)));
+}
+
+void DiscWindow::undeleteSelected() {
+    const QVector<PaneRow> rows = selectedRows();
+    if (rows.size() != 1 || !rows.first().isDeleted()) return;
+    const QVector<fs::Deleted> l = deletedOf(rows.first().mount);
+    if (rows.first().deleted >= l.size()) return;
+    undeleteDeleted(rows.first().mount, l[rows.first().deleted]);
+}
+
+void DiscWindow::undeleteFromMap(int owner) {
+    const app::Document *doc = document();
+    if (!m_mapWin || !doc || !doc->isOpen() || owner < 0 || owner >= m_mapWin->map().owners.size()) return;
+    const fs::UsageOwner w = m_mapWin->map().owners[owner];
+    const fs::Volume *v = doc->disc().volume(w.mount);
+    if (!w.deleted || !v) return;
+    QString why;
+    if (!v->canUndelete(&why)) { message("Undelete", "No undelete: " + why); return; }
+    const QVector<fs::Deleted> l = v->deleted();
+    QVector<int> hits;
+    for (int i = 0; i < l.size(); ++i) if (!l[i].owner.isRoot() && l[i].owner == w.path) hits << i;
+    if (hits.isEmpty()) {
+        message("Undelete", QString("%1 can't be undeleted: its entry can't be told apart from the others it shares "
+                                    "these sectors with").arg(w.label.isEmpty() ? w.path.name() : w.label));
+        return;
+    }
+    if (hits.size() > 1) {
+        message("Undelete", QString("%1 deleted files have this name: choose one in the disc's window (View > Show "
+                                    "deleted files)").arg(hits.size()));
+        return;
+    }
+    undeleteDeleted(w.mount, l[hits.first()]);
 }
 
 bool DiscWindow::clearUnusedSpace(const fs::WipeOptions &o, fs::WipeResult *result, QString *err) {

@@ -62,6 +62,7 @@ levels, and `/` is an ordinary character in an ADFS name), `A.PROG` on DFS, `/GA
 | `script IMAGE [FILE]` | Run many commands on one image with one save; `-` or no file reads stdin |
 | `map IMAGE [--runs\|--tracks]` | What every sector holds: one line per track, one character per sector, or (a hard disc) one line per run (core v1.7.0; below) |
 | `wipe IMAGE [--fill=BYTE] [--keep-deleted]` | Clear unused space: fill free sectors, erase deleted files' entries (core v1.7.0; below) |
+| `undelete IMAGE PATH [--as=NAME] [--user=N]` | Restore a deleted file whose sectors are all still free (core v1.8.0; below); `ls --deleted` lists them |
 
 Options of the transfer commands: `--replace` and `--skip` (what to do when a name exists: neither means exit 5),
 `--letters=dirs|flatten` (DFS items arriving on ADFS), `--force` (replace a locked or read-only file),
@@ -111,6 +112,25 @@ the first never-used entry). Only sectors whose bytes change are written; nothin
 that can be changed is cleared (`--vol` names one); one that can't (read-only, with errors, or with no map) is left
 alone, with a warning; none at all is exit 6. The result: `fill`, `sectors`, `bytes` (changed), `entries`,
 `skipped`. Deleted files can't be recovered afterwards.
+
+### `undelete` and `ls --deleted` (core v1.8.0)
+
+`ls --deleted` lists the deleted files each volume still knows of (no PATH, `-R` or `-d`; `--vol=all` lists every
+volume), one line each: how a command names it, its size, and whether it can be undeleted, or why not. A file can be
+undeleted only while every sector it needs is still free and no other file claims it; a filesystem that keeps nothing
+to restore a file from (DFS, ADFS: their catalogues close up; UniFLEX: the file's map is cleared) says so instead.
+`--json`: `entries`, each `path` (as `undelete` takes it), `name` (as far as it is known, `?` for a lost character),
+`size`, `sizeExact`, `modified` where the entry keeps one, `restorable`, `why` when it isn't, `ask` (`name` when a
+character of the name was lost, `user` when the user number was), and `vol` with `--vol=all`.
+
+`undelete IMAGE PATH` restores one: PATH is as `ls --deleted` gives it (a leading `/` may be left out; its name alone
+does when only one deleted file has it). What the filesystem lost must be given: `--as=NAME` the whole name where a
+character of it was lost (FAT, FLEX: the first), and may rename any; `--user=N` (`cpmdw`) the user area for a CP/M
+file, whose user number is lost (0 if not given). It is all or nothing: a file any of whose sectors has been reused is
+refused (exit 1), naming the sectors that are gone and what they are part of now, and nothing is written. A name
+that exists is exit 1, a deleted file that isn't there exit 3, a lost character not given exit 2. The result: `path`
+(where the file is now) and `from`; the change is `undelete`. As every command, it is saved after `check` passes,
+unless `--dry-run`.
 
 ### Text output
 

@@ -114,6 +114,29 @@ struct VolumeInfo {
 class UsageSink;                         // usage.h: the disc map
 struct WipeResult;
 
+// A deleted file a volume still knows of (core v1.8.0, series undelete): what Volume::deleted lists and
+// Volume::undelete restores. Whether it can be restored is worked out when it is listed: every sector it needs must
+// still be free and claimed by nothing else; otherwise why says which are gone. What the filesystem lost the user
+// must give: a name whose first character is gone (FAT, FLEX: askName), a CP/M user number (askUser).
+struct Deleted {
+    Path dir;                            // the directory it was in (CP/M: the root, as its user number is lost)
+    QString name;                        // its name as far as it is known, '?' for a lost character ("?ORD.COM")
+    QString text;                        // how a command line names it, unique on the volume ("?:WS.COM",
+                                         // "/GAMES/?ORD.COM"; a second deleted file of one name "?ORD.COM (2)")
+    Path owner;                          // the disc map's owner path for its sectors (UsageOwner::path), so the map
+                                         // can offer it; empty: none
+    QString key;                         // the volume's own reference (its directory entries); only the volume reads it
+    qint64 size = 0;
+    bool sizeExact = true;
+    QDateTime modified;                  // invalid = none
+    int units = 0;                       // the sectors, blocks or clusters it needs (the volume's map unit)
+    bool restorable = false;
+    QString why;                         // not restorable: why ("block 23 is now part of 0:PIP.COM")
+    bool askName = false;                // a character of the name is lost: undelete must be given the whole name
+    bool askUser = false;                // the user number is lost (CP/M): undelete must be given one
+    int user = 0;                        // the user number to offer (askUser)
+};
+
 // The result of a check: errors make a volume read-only and veto a save; warnings and info are shown.
 struct Report {
     QStringList errors, warnings, info;
@@ -202,6 +225,19 @@ public:
     // The byte a wipe writes into this volume's free sectors to fill them with fill as the filesystem reads it: a disc
     // that stores its data inverted (some Sharp CP/M discs) stores E5 as 1A. Default: fill itself.
     virtual quint8 storedFill(quint8 fill) const { return fill; }
+
+    // Undelete (core v1.8.0). canUndelete: whether this filesystem can restore deleted files at all; false with why
+    // (by default "<FS> keeps nothing to undelete a file from"; UniFLEX says what it loses). deleted: the deleted
+    // files it still knows of, restorable or not (each with why), in directory order; by default none. undelete:
+    // restores d (from deleted(), on the disc as it is now: the volume finds its entries again by d.key and refuses
+    // if they have changed) under name (the whole name: askName's is the user's), with attrs ("user" for askUser);
+    // *where: the file's path now.
+    // All or nothing: a file any of whose sectors is no longer free is refused, naming them, and nothing is written.
+    // Make it inside Disc::transact, as every change. By default: refused.
+    virtual bool canUndelete(QString *why) const;
+    virtual QVector<Deleted> deleted() const { return {}; }
+    virtual bool undelete(const Deleted &d, const QString &name, const AttrValues &attrs, QString *err,
+                          Path *where = nullptr);
 
     // retro-files. toRetro: an entry's attributes as the document's families; fromRetro: the attributes to give an
     // incoming item. By default each AttrSpec with a retroFamily maps its value straight to retroKey (booleans as

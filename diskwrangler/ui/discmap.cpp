@@ -38,6 +38,7 @@
 #include <QPushButton>
 #include <QRegularExpressionValidator>
 #include <QScrollArea>
+#include <QSpinBox>
 #include <QToolTip>
 #include <QVBoxLayout>
 
@@ -246,8 +247,14 @@ void DiscMapGrid::paintEvent(QPaintEvent *e) {
                 p.drawRect(cell.adjusted(0, 0, -1, -1));
             }
             if (row.first + i == current) {
-                p.setPen(QPen(palette().color(QPalette::Text), 2));
-                p.drawRect(cell.adjusted(1, 1, -1, -1));
+                // the sector shown: a black ring with a white one inside it, so it shows on every kind's colour (white
+                // free cells, black files), in a light theme or a dark one (core v1.8.0; it was the palette's text
+                // colour alone, which a dark theme makes white)
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(Qt::black, 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+                p.drawRect(QRectF(cell).adjusted(1, 1, -1, -1));
+                p.setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+                p.drawRect(QRectF(cell).adjusted(3, 3, -3, -3));
             }
         }
     }
@@ -400,6 +407,14 @@ DiscMapWindow::DiscMapWindow(QWidget *parent, const QString &title) : QWidget(pa
     m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     rv->addWidget(m_info);
+    m_undelete = new QPushButton("Undelete...");
+    m_undelete->setToolTip("Restore this deleted file, if every sector it needs is still free");
+    m_undelete->hide();
+    auto *uh = new QHBoxLayout;
+    uh->addWidget(m_undelete);
+    uh->addStretch(1);
+    rv->addLayout(uh);
+    connect(m_undelete, &QPushButton::clicked, this, &DiscMapWindow::requestUndelete);
     m_hex = new QPlainTextEdit;
     m_hex->setReadOnly(true);
     m_hex->setLineWrapMode(QPlainTextEdit::NoWrap);
@@ -435,6 +450,9 @@ DiscMapWindow::DiscMapWindow(QWidget *parent, const QString &title) : QWidget(pa
 }
 
 void DiscMapWindow::setClearEnabled(bool on) { m_clear->setEnabled(on); }
+void DiscMapWindow::setUndeleteEnabled(bool on) { m_undelete->setEnabled(on); }
+bool DiscMapWindow::undeleteShown() const { return !m_undelete->isHidden(); }
+void DiscMapWindow::requestUndelete() { if (m_undeleteOwner >= 0) emit undeleteRequested(m_undeleteOwner); }
 
 QString DiscMapWindow::detailText() const {
     QTextDocument d;
@@ -543,6 +561,12 @@ void DiscMapWindow::selectRunOf(int cell) {
 void DiscMapWindow::showCell(int cell) {
     m_grid->setCurrent(cell);
     selectRunOf(cell);
+    m_undeleteOwner = -1;
+    if (cell >= 0 && cell < m_map.cells.size()) {
+        const int o = m_map.cells[cell].owner;
+        if (o >= 0 && o < m_map.owners.size() && m_map.owners[o].deleted) m_undeleteOwner = o;
+    }
+    m_undelete->setVisible(m_undeleteOwner >= 0);
     if (cell < 0 || cell >= m_map.cells.size()) {
         m_info->setText(m_map.cells.isEmpty() ? QString() : "Click a sector to see what it holds (the arrow keys move on).");
         m_hex->clear();
@@ -606,6 +630,72 @@ void DiscMapWindow::rebuild(const fs::Disc &disc, const QStringList &mountNames)
 }
 
 // ------------------------------------------------------------------------------------------------ the dialog
+
+UndeleteDialog::UndeleteDialog(QWidget *parent, const fs::Volume *vol, const fs::Deleted &d)
+    : QDialog(parent), m_vol(vol), m_d(d) {
+    setWindowTitle("Undelete");
+    auto *v = new QVBoxLayout(this);
+    v->setSizeConstraint(QLayout::SetFixedSize);
+    QString what = QString("Restores the deleted file %1 (%2 bytes)").arg(d.text).arg(d.size);
+    what += d.dir.isRoot() || d.askUser ? QString(".") : QString(" in %1.").arg(vol->displayPath(d.dir));
+    what += " Every sector it needs is still free.";
+    auto *intro = new QLabel(what);
+    intro->setWordWrap(true);
+    intro->setMinimumWidth(QFontMetrics(intro->font()).averageCharWidth() * 56);
+    v->addWidget(intro);
+    auto *form = new QFormLayout;
+    if (d.askName) {
+        auto *l = new QLabel("The first character of its name was lost when it was deleted: give the whole name.");
+        l->setWordWrap(true);
+        v->addWidget(l);
+    }
+    m_name = new QLineEdit(d.name);
+    form->addRow("Name:", m_name);
+    if (d.askUser) {
+        m_user = new QSpinBox;
+        m_user->setRange(0, 31);
+        m_user->setValue(d.user);
+        form->addRow("User number:", m_user);
+    }
+    v->addLayout(form);
+    if (d.askUser) {
+        auto *l = new QLabel("CP/M keeps no user number for a deleted file: choose the user area it goes back to.");
+        l->setWordWrap(true);
+        v->addWidget(l);
+    }
+    m_why = new QLabel;
+    m_why->setWordWrap(true);
+    v->addWidget(m_why);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    m_ok = bb->addButton("Undelete", QDialogButtonBox::AcceptRole);
+    v->addWidget(bb);
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(m_name, &QLineEdit::textChanged, this, &UndeleteDialog::validate);
+    if (d.askName) {
+        m_name->setFocus();
+        m_name->setSelection(int(d.name.indexOf('?')), 1);
+    }
+    validate();
+}
+
+QString UndeleteDialog::name() const { return m_name->text().trimmed(); }
+
+fs::AttrValues UndeleteDialog::attrs() const {
+    fs::AttrValues a;
+    if (m_user) a["user"] = m_user->value();
+    return a;
+}
+
+void UndeleteDialog::validate() {
+    const QString n = name();
+    QString why;
+    if (n.contains('?')) why = "Replace the ? with the character the name had.";
+    else if (!m_vol->names().valid(n, fs::NodeKind::File, &why)) why = why.isEmpty() ? QString("Not a valid name.") : why;
+    m_why->setText(why);
+    m_why->setVisible(!why.isEmpty());
+    m_ok->setEnabled(why.isEmpty());
+}
 
 WipeDialog::WipeDialog(QWidget *parent, fs::Disc *disc, const std::function<bool(int, QString *)> &writable)
     : QDialog(parent), m_disc(disc), m_writable(writable) {

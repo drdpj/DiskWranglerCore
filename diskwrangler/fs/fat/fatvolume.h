@@ -66,6 +66,12 @@ public:
     bool hasUsage() const override { return true; }
     bool usage(fs::UsageSink *sink, QString *) const override { m_v->usage(sink); return true; }
     bool eraseDeleted(fs::WipeResult *result, QString *err) override;
+    // Undelete (core v1.8.0): fat::Volume::deletedFiles, named "/DIR/?AME.EXT" (a second of one name in a directory
+    // "?AME.EXT (2)"); the name asked for is the whole 8.3 name.
+    bool canUndelete(QString *) const override { return true; }
+    QVector<fs::Deleted> deleted() const override;
+    bool undelete(const fs::Deleted &d, const QString &name, const fs::AttrValues &attrs, QString *err,
+                  fs::Path *where = nullptr) override;
 
     static quint8 attrBits(const fs::AttrValues &a, quint8 base = 0);   // readonly/hidden/system/archive -> AttrR...
     static fs::AttrValues attrValues(quint8 bits);

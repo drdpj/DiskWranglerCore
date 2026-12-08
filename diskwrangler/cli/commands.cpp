@@ -81,7 +81,8 @@ QVector<CmdDef> commandTable(const AppInfo &app) {
     QVector<CmdDef> t;
     t << CmdDef{"info", "IMAGE", "what the image is", {}, 0, 0};
     t << CmdDef{"check", "IMAGE [--strict]", "check every filesystem on the image", {{"strict", QChar(), false, false}}, 0, 0};
-    t << CmdDef{"ls", "IMAGE [PATH] [-R] [-d]", "list a directory", {{"recursive", 'R', false, false}, {"directory", 'd', false, false}}, 0, -1};
+    t << CmdDef{"ls", "IMAGE [PATH] [-R] [-d] [--deleted]", "list a directory (or the deleted files)",
+                {{"recursive", 'R', false, false}, {"directory", 'd', false, false}, {"deleted", QChar(), false, false}}, 0, -1};
     t << CmdDef{"get", "IMAGE PATH... HOSTDIR", "extract files to the host",
                 keep({{"sidecars", QChar(), true, false}, {"user-folders", QChar(), true, false}, {"trim", QChar(), false, false},
                       {"manifest", QChar(), true, false}, {"replace", QChar(), false, false}, {"skip", QChar(), false, false}},
@@ -114,6 +115,8 @@ QVector<CmdDef> commandTable(const AppInfo &app) {
                 {{"runs", QChar(), false, false}, {"tracks", QChar(), false, false}}, 0, 0};
     t << CmdDef{"wipe", "IMAGE [--fill=BYTE] [--keep-deleted]", "clear unused space (and deleted files' entries)",
                 {{"fill", QChar(), true, false}, {"keep-deleted", QChar(), false, false}}, 0, 0};
+    t << CmdDef{"undelete", QString("IMAGE PATH [--as=NAME]") + (has("user") ? " [--user=N]" : ""), "restore a deleted file",
+                keep({{"as", QChar(), true, false}, {"user", QChar(), true, false}}, {"user"}), 1, 1};
     t << CmdDef{"script", "IMAGE [FILE|-]", "run many commands on one image, one save", {}, 0, 1};
     return t;
 }
@@ -645,6 +648,51 @@ bool listChildren(Ctx &c, const VolRef &r, const Path &dir, bool recursive, bool
     return true;
 }
 
+// ls --deleted: the deleted files of each volume listed, whether each can be undeleted, and why not.
+bool lsDeleted(Ctx &c, const QVector<int> &which, bool all, Result *res) {
+    QJsonArray entries;
+    QStringList text;
+    for (int i : which) {
+        VolRef r;
+        if (!resolveVol(c, c.img.get(), c.img->volName(i), false, &r)) return false;
+        text << lsHeader(c.img.get(), r);
+        QString why;
+        if (!r.v->canUndelete(&why)) text << "(no undelete: " + why + ")";
+        const QVector<fs::Deleted> l = r.v->deleted();
+        int wName = 0, wSize = 0;
+        for (const fs::Deleted &d : l) {
+            wName = qMax(wName, int((all ? r.name + ":" : QString()).size() + d.text.size()));
+            wSize = qMax(wSize, int(QString::number(d.size).size()) + (d.sizeExact || !r.v->marksInexactSizes() ? 0 : 1));
+        }
+        for (const fs::Deleted &d : l) {
+            QJsonObject o;
+            if (all) o["vol"] = r.name;
+            o["path"] = d.text;
+            o["name"] = d.name;
+            o["size"] = double(d.size);
+            o["sizeExact"] = d.sizeExact;
+            if (d.modified.isValid()) o["modified"] = d.modified.toString(Qt::ISODate);
+            o["restorable"] = d.restorable;
+            if (!d.restorable) o["why"] = d.why;
+            QJsonArray ask;
+            if (d.askName) ask.append("name");
+            if (d.askUser) ask.append("user");
+            o["ask"] = ask;
+            entries.append(o);
+            const QString size = (d.sizeExact || !r.v->marksInexactSizes() ? QString() : QString("~")) + QString::number(d.size);
+            QString line = QString("%1  %2  %3").arg(((all ? r.name + ":" : QString()) + d.text).leftJustified(wName),
+                                                     size.rightJustified(wSize),
+                                                     d.restorable ? QString("can be undeleted") : "can't be undeleted: " + d.why);
+            text << line;
+        }
+    }
+    Result o;
+    o["entries"] = entries;
+    *res = o;
+    if (!c.g.json && !c.g.quiet) for (const QString &l : text) printf("%s\n", qPrintable(l));
+    return true;
+}
+
 bool cmdLs(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     const QString opt = p.value("vol", c.g.vol);
     QVector<int> which;
@@ -655,6 +703,13 @@ bool cmdLs(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         const int i = pickMount(c, c.img.get(), opt, false, &err);
         if (i < 0) { c.fail(err.isEmpty() ? ExitUnsupported : ExitUsage, err.isEmpty() ? "nothing to list" : err); return false; }
         which << i;
+    }
+    if (p.has("deleted")) {
+        if (!pos.isEmpty() || p.has("recursive") || p.has("directory")) {
+            c.fail(ExitUsage, "ls --deleted lists the whole volume: no PATH, -R or -d");
+            return false;
+        }
+        return lsDeleted(c, which, all, res);
     }
     LsOut out;
     for (int i : which) {
@@ -1493,6 +1548,64 @@ bool cmdWipe(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
     return true;
 }
 
+// ---------------------------------------------------------------------------------------------- undelete
+
+// PATH: a deleted file as ls --deleted names it (Deleted::text), a leading '/' optional, case ignored where the volume
+// ignores it; or its name alone, when only one deleted file has it.
+bool cmdUndelete(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
+    VolRef r;
+    if (!resolveVol(c, c.img.get(), p.value("vol", c.g.vol), true, &r)) return false;
+    QString why;
+    if (!r.v->canUndelete(&why)) { c.fail(ExitUnsupported, QString("%1: no undelete: %2").arg(r.name, why)); return false; }
+    const QVector<fs::Deleted> l = r.v->deleted();
+    const Qt::CaseSensitivity cs = r.v->names().caseSensitivity();
+    auto bare = [](QString s) { while (s.startsWith('/')) s = s.mid(1); return s; };
+    const QString want = bare(pos.value(0));
+    int found = -1;
+    for (int i = 0; i < l.size() && found < 0; ++i)
+        if (bare(l[i].text).compare(want, cs) == 0) found = i;
+    if (found < 0) {
+        int n = 0;
+        for (int i = 0; i < l.size(); ++i)
+            if (l[i].name.compare(want, cs) == 0) { if (!n++) found = i; }
+        if (n > 1) {
+            c.fail(ExitUsage, QString("%1: %2 deleted files have this name; name one as ls --deleted does").arg(pos.value(0)).arg(n));
+            return false;
+        }
+    }
+    if (found < 0) { c.fail(ExitNotFound, QString("%1: no such deleted file (see ls --deleted)").arg(pos.value(0)), pos.value(0)); return false; }
+    const fs::Deleted &d = l[found];
+    if (!d.restorable) { c.fail(ExitFailed, QString("%1 can't be undeleted: %2").arg(d.text, d.why), d.text); return false; }
+    QString name = p.has("as") ? p.value("as").trimmed() : d.name;
+    if (d.askName && !p.has("as")) {
+        c.fail(ExitUsage, QString("%1: its name has lost a character; give the name with --as=NAME").arg(d.text), d.text);
+        return false;
+    }
+    fs::AttrValues attrs;
+    if (d.askUser) {
+        int user = d.user;
+        if (p.has("user")) {
+            bool ok = false;
+            user = p.value("user").toInt(&ok);
+            if (!ok || user < 0 || user > 31) { c.fail(ExitUsage, "--user is a user number from 0 to 31"); return false; }
+        }
+        attrs["user"] = user;
+    } else if (p.has("user")) {
+        c.fail(ExitUsage, QString("%1 keeps its user number: --user isn't needed").arg(d.text));
+        return false;
+    }
+    Path where;
+    if (!r.v->undelete(d, name, attrs, &why, &where)) { c.fail(ExitFailed, QString("%1: %2").arg(d.text, why), d.text); return false; }
+    const QString shown = r.v->displayPath(where);
+    c.changes.append(makeChange("undelete", r, shown, d.text).json());
+    Result o;
+    o["path"] = shown;
+    o["from"] = d.text;
+    *res = o;
+    if (!c.g.json && !c.g.quiet) printf("undelete %s -> %s\n", qPrintable(d.text), qPrintable(shown));
+    return true;
+}
+
 // ---------------------------------------------------------------------------------------------- the dispatcher
 
 bool dispatch(Ctx &c, const QString &cmd, const Parsed &p, const QStringList &pos, Result *res) {
@@ -1512,6 +1625,7 @@ bool dispatch(Ctx &c, const QString &cmd, const Parsed &p, const QStringList &po
     if (cmd == "copy") return cmdCopy(c, p, pos, res);
     if (cmd == "map") return cmdMap(c, p, pos, res);
     if (cmd == "wipe") return cmdWipe(c, p, pos, res);
+    if (cmd == "undelete") return cmdUndelete(c, p, pos, res);
     c.fail(ExitUsage, "unknown command " + cmd);
     return false;
 }

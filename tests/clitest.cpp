@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
     printf("usage, version, new\n");
     {
         Run r = dwcli({"--version"});
-        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.7.0)"), "--version: " + QString(r.out.trimmed()));
+        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.8.0)"), "--version: " + QString(r.out.trimmed()));
         r = dwcli({"rm", "--help"});
         CHECK(r.exit == 0 && r.out.startsWith("usage: clitest rm IMAGE PATH...") && r.out.contains("\noptions: -r, --recursive  --force\n"),
               "rm --help lists its options: " + QString(r.out));
@@ -654,6 +654,61 @@ int main(int argc, char **argv) {
         QFile::copy(m, ro);
         r = dwcli({"--json", "wipe", ro});
         CHECK(r.exit == 6 && msg(r).startsWith("nothing on the disc can be cleared (DOS: reason of the volume)"), "a read-only volume: exit 6: " + msg(r));
+    }
+
+    printf("undelete and ls --deleted (core v1.8.0)\n");
+    {
+        auto msg = [](const Run &r) { return r.json["error"].toObject()["message"].toString(); };
+        const QString m = d + "/und.img";
+        dwcli({"new", m, "--format=pc720"});
+        QDir().mkpath(d + "/ud");
+        QByteArray one(5000, 0), two(1500, 0);
+        for (int i = 0; i < one.size(); ++i) one[i] = char(i * 7);
+        for (int i = 0; i < two.size(); ++i) two[i] = char(i * 13 + 1);
+        spit(d + "/ud/one.bin", one);
+        spit(d + "/ud/two.bin", two);
+        spit(d + "/ud/three.bin", QByteArray(700, 't'));
+        dwcli({"mkdir", m, "/SUB"});
+        dwcli({"put", m, d + "/ud/one.bin", d + "/ud/two.bin", d + "/ud/three.bin", "/"});
+        Run r = dwcli({"rm", m, "/ONE.BIN", "/TWO.BIN"});
+        CHECK(r.exit == 0, "two files put and deleted");
+        r = dwcli({"ls", m, "--deleted"});
+        const QStringList lines = QString::fromUtf8(r.out).trimmed().split('\n');
+        CHECK(r.exit == 0 && lines.size() == 3 && lines.value(1) == "/?NE.BIN  5000  can be undeleted" &&
+                  lines.value(2) == "/?WO.BIN  1500  can be undeleted", "ls --deleted: " + QString(r.out));
+        r = dwcli({"--json", "ls", m, "--deleted"});
+        const QJsonArray e = r.json["result"].toObject()["entries"].toArray();
+        CHECK(r.exit == 0 && e.size() == 2 && e[0].toObject()["path"] == "/?NE.BIN" && e[0].toObject()["restorable"].toBool() &&
+                  e[0].toObject()["ask"].toArray() == QJsonArray{"name"} && e[0].toObject()["size"].toInt() == 5000, "ls --deleted --json");
+        r = dwcli({"ls", m, "--deleted", "/"});
+        CHECK(r.exit == 2, "ls --deleted takes no PATH: exit 2");
+        r = dwcli({"--json", "undelete", m, "/?NE.BIN"});
+        CHECK(r.exit == 2 && msg(r).contains("--as=NAME"), "the lost character must be given: exit 2: " + msg(r));
+        r = dwcli({"--json", "undelete", m, "/NOPE.BIN", "--as=NOPE.BIN"});
+        CHECK(r.exit == 3, "no such deleted file: exit 3");
+        r = dwcli({"--json", "undelete", m, "?NE.BIN", "--as=TWO.BIN", "--user=3"});
+        CHECK(r.exit == 2, "--user on a filesystem that keeps none... is a usage error here (clitest has no --user): exit 2");
+        r = dwcli({"--json", "undelete", m, "?NE.BIN", "--as=THREE.BIN"});
+        CHECK(r.exit == 1 && msg(r).contains("already exists") && !r.json["saved"].toBool(), "a name a live file has: exit 1, nothing saved: " + msg(r));
+        r = dwcli({"--json", "--dry-run", "undelete", m, "?NE.BIN", "--as=ONE.BIN"});
+        CHECK(r.exit == 0 && !r.json["saved"].toBool(), "--dry-run: not saved");
+        r = dwcli({"--json", "undelete", m, "?NE.BIN", "--as=one.bin"});
+        CHECK(r.exit == 0 && r.json["saved"].toBool() && r.json["result"].toObject()["path"] == "/ONE.BIN" &&
+                  r.json["changes"].toArray().at(0).toObject()["op"] == "undelete", "undelete ?NE.BIN --as=one.bin: saved as /ONE.BIN");
+        QDir().mkpath(d + "/udout");
+        r = dwcli({"get", m, "/ONE.BIN", d + "/udout"});
+        CHECK(r.exit == 0 && slurp(d + "/udout/ONE.BIN") == one, "ONE.BIN reads back the same");
+        r = dwcli({"check", m});
+        CHECK(r.exit == 0, "check passes afterwards");
+        // TWO.BIN's space taken by a new file (in a directory, so that TWO.BIN's slot in the root stays)
+        spit(d + "/ud/big.bin", QByteArray(9000, 'b'));
+        dwcli({"put", m, d + "/ud/big.bin", "/SUB"});
+        r = dwcli({"ls", m, "--deleted"});
+        CHECK(QString::fromUtf8(r.out).contains("/?WO.BIN  1500  can't be undeleted: ") && QString::fromUtf8(r.out).contains("now part of /SUB/BIG.BIN"),
+              "ls --deleted says why: " + QString(r.out));
+        const QByteArray before = digest(m);
+        r = dwcli({"--json", "undelete", m, "/?WO.BIN", "--as=TWO.BIN"});
+        CHECK(r.exit == 1 && msg(r).contains("now part of /SUB/BIG.BIN") && digest(m) == before, "refused, naming the sectors, the image unchanged: " + msg(r));
     }
 
     printf(failures ? "\n%d FAILED\n" : "\nall ok\n", failures);

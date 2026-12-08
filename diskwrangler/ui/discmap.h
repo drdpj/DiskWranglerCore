@@ -39,6 +39,7 @@ class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QSpinBox;
 class QTreeWidget;
 class QPushButton;
 class QScrollArea;
@@ -112,6 +113,11 @@ public:
     void setHighlight(const QSet<int> &owners) { m_grid->setHighlight(owners); }
     const fs::UsageMap &map() const { return m_map; }
     void setClearEnabled(bool on);
+    // The Undelete... button beside a deleted file's sector (core v1.8.0): shown when the sector shown is owned by a
+    // deleted file, enabled when the disc can be changed.
+    void setUndeleteEnabled(bool on);
+    bool undeleteShown() const;
+    void requestUndelete();                  // as a click on it
     DiscMapGrid *grid() const { return m_grid; }
     // Shows a cell beside the grid (as a click on it does); -1: none.
     void showCell(int cell);
@@ -126,9 +132,12 @@ public:
 signals:
     void ownerClicked(int owner);
     void clearRequested();
+    void undeleteRequested(int owner);       // a deleted file's owner (fs::UsageOwner::deleted)
 
 private:
     QString describeCell(int cell) const;
+    QPushButton *m_undelete = nullptr;
+    int m_undeleteOwner = -1;
     fs::UsageMap m_map;
     const fs::Disc *m_disc = nullptr;
     QStringList m_mounts;
@@ -161,6 +170,25 @@ private:
     QCheckBox *m_deleted;
     QLabel *m_what;
     QPushButton *m_ok;
+};
+
+// Undelete (core v1.8.0): what the deleted file is, and what the filesystem lost that the user must give: its name
+// when a character of it is lost (the '?' to be replaced: OK only for a name the volume takes), its user number (CP/M).
+class UndeleteDialog : public QDialog {
+    Q_OBJECT
+public:
+    UndeleteDialog(QWidget *parent, const fs::Volume *vol, const fs::Deleted &d);
+    QString name() const;
+    fs::AttrValues attrs() const;            // "user" when it was asked for
+
+private:
+    void validate();
+    const fs::Volume *m_vol;
+    fs::Deleted m_d;
+    QLineEdit *m_name = nullptr;
+    QSpinBox *m_user = nullptr;
+    QLabel *m_why = nullptr;
+    QPushButton *m_ok = nullptr;
 };
 
 // A hex dump: 16 bytes a line, offset, bytes, and the printable ones.

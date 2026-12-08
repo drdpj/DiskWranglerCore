@@ -194,5 +194,24 @@ bool FsVolume::setVolumeAttrs(const fs::AttrValues &a, QString *err) {
 
 bool FsVolume::eraseDeleted(fs::WipeResult *result, QString *err) { return m_v->eraseDeleted(&result->entries, err); }
 
+QVector<fs::Deleted> FsVolume::deleted() const {
+    QVector<fs::Deleted> l = m_v->deletedFiles();
+    QHash<QString, int> seen;
+    for (fs::Deleted &d : l) {
+        const QString p = displayPath(d.dir.child(d.name));
+        const int n = ++seen[p.toUpper()];
+        d.text = n == 1 ? p : QString("%1 (%2)").arg(p).arg(n);
+    }
+    return l;
+}
+
+bool FsVolume::undelete(const fs::Deleted &d, const QString &name, const fs::AttrValues &, QString *err, fs::Path *where) {
+    QString why;
+    if (!m_names.valid(name, fs::NodeKind::File, &why)) { *err = QString("'%1': %2").arg(name, why); return false; }
+    if (!m_v->undelete(d.key, name, err)) return false;
+    if (where) *where = d.dir.child(name.toUpper());
+    return true;
+}
+
 } // namespace fat
 } // namespace dw

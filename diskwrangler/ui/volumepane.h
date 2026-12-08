@@ -67,13 +67,17 @@ struct PaneLayout {
     bool rootsAlwaysOpen = false;
 };
 
-// One row: the mount it is in, its path there (the root: an empty path), and what it is.
+// One row: the mount it is in, its path there (the root: an empty path), and what it is. A deleted file's row (View >
+// Show deleted files, core v1.8.0) is no file: deleted is its index in the host's list (PaneHost::deletedFiles), and
+// its path is its directory and the text that names it (Deleted::text), which no live file has.
 struct PaneRow {
     int mount = -1;
     fs::Path path;
     bool root = false;
     fs::NodeKind kind = fs::NodeKind::Dir;      // a root row: Dir
-    bool isFile() const { return !root && kind == fs::NodeKind::File; }
+    int deleted = -1;
+    bool isFile() const { return !root && kind == fs::NodeKind::File && deleted < 0; }
+    bool isDeleted() const { return deleted >= 0; }
     bool valid() const { return mount >= 0; }
 };
 
@@ -96,6 +100,11 @@ public:
     // shown with nothing under it (Acorn Disk Wrangler stops at a directory it has already shown, a loop on a damaged
     // disc, and at its depth limits). Called after the row's decorateRow. Default: always.
     virtual bool listChildren(int, const fs::Path &, int) const { return true; }
+    // The deleted files to show among a mount's rows (View > Show deleted files; core v1.8.0), or null: none shown.
+    // Each comes after the files of its directory (Deleted::dir), greyed, its name marked "(deleted)", its size in
+    // the column headed Size (or Length), its tooltip saying whether it can be undeleted; then decorateDeletedRow.
+    virtual const QVector<fs::Deleted> *deletedFiles(int) const { return nullptr; }
+    virtual void decorateDeletedRow(QTreeWidgetItem *, int, const fs::Deleted &) const {}
 };
 
 class VolumePane : public QTreeWidget {
@@ -112,7 +121,8 @@ public:
     };
 
     // The kit's roles, on column 0 of every row (beside any the program adds in decorateRow).
-    enum Role { RoleMount = Qt::UserRole + 64, RolePath, RoleNode };      // RolePath: QStringList; RoleNode: -1 root, else NodeKind
+    // RolePath: QStringList; RoleNode: -1 root, else NodeKind; RoleDeleted: a deleted file's index (PaneRow::deleted)
+    enum Role { RoleMount = Qt::UserRole + 64, RolePath, RoleNode, RoleDeleted };
 
     explicit VolumePane(QWidget *parent = nullptr);
 
@@ -190,6 +200,7 @@ protected:
 
 private:
     void addChildren(QTreeWidgetItem *parent, int mount, const fs::Path &dir);
+    void addDeleted(QTreeWidgetItem *parent, int mount, const fs::Path &dir);
     static QString key(int mount, const fs::Path &p) { return QString::number(mount) + QChar(1) + p.parts.join(QChar(1)); }
     const PaneHost *m_host = nullptr;
     PaneLayout m_layout;

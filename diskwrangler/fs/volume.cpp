@@ -83,6 +83,18 @@ bool Volume::usage(UsageSink *, QString *err) const {
     return false;
 }
 
+bool Volume::canUndelete(QString *why) const {
+    *why = fsId().toUpper() + " keeps nothing to undelete a file from";
+    return false;
+}
+
+bool Volume::undelete(const Deleted &, const QString &, const AttrValues &, QString *err, Path *) {
+    QString why;
+    canUndelete(&why);
+    *err = why.isEmpty() ? QString("this volume can't undelete files") : why;
+    return false;
+}
+
 QMap<QString, QJsonObject> Volume::toRetro(const Entry &e) const { return retroFromSpecs(fileAttrs(), e.attrs, e.isDir()); }
 
 AttrValues Volume::fromRetro(const QMap<QString, QJsonObject> &families, NodeKind kind) const {
