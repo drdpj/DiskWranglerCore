@@ -480,17 +480,22 @@ void DiscWindow::setShowDeleted(bool on) {
     // say so where a filesystem can't undelete at all (UniFLEX), or nothing was found
     const app::Document *d = document();
     if (!d || !d->isOpen()) return;
+    // a disc whose volumes differ (ADFS with a DOS partition) counts what the ones that can undelete show, and names
+    // the others
     QStringList none;
-    int n = 0;
+    int n = 0, can = 0;
     for (int m = 0; m < d->disc().mounts().size(); ++m) {
         const fs::Volume *v = d->disc().volume(m);
         if (!v) continue;
         QString why;
         if (!v->canUndelete(&why)) none << (d->disc().mounts().size() > 1 ? d->mountTitle(m) + ": " : QString()) + why;
+        else ++can;
         n += deletedOf(m).size();
     }
-    if (!none.isEmpty()) showMessage("No undelete: " + none.join("; "));
-    else showMessage(n == 0 ? QString("No deleted files found") : QString("%1 deleted file%2 shown").arg(n).arg(n == 1 ? "" : "s"));
+    const QString count = n == 0 ? QString("No deleted files found") : QString("%1 deleted file%2 shown").arg(n).arg(n == 1 ? "" : "s");
+    if (!none.isEmpty() && can == 0) showMessage("No undelete: " + none.join("; "));
+    else if (!none.isEmpty()) showMessage(count + "; no undelete on " + none.join("; "));
+    else showMessage(count);
 }
 
 void DiscWindow::readDeleted() const {

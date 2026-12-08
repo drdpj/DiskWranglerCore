@@ -1157,8 +1157,9 @@ static void sixcTests() {
 // A PC 720K FAT disc in a raw image made in memory (its own tracks: 80 cylinders, 2 heads, 9 sectors of 512).
 class FatDocument : public dw::app::Document {
 public:
-    // big: a 20 MB FAT16 disc (40960 sectors of 512, in tracks of 32), too many sectors to draw one by one
-    explicit FatDocument(bool big = false) {
+    // big: a 20 MB FAT16 disc (40960 sectors of 512, in tracks of 32), too many sectors to draw one by one; mixed: a
+    // second mount after it, a MemVolume (no undelete) on a container of its own, as ADFS beside a DOS partition
+    explicit FatDocument(bool big = false, bool mixed = false) {
         dw::device::RawLayout l;
         l.seclen = 512; l.sectrk = big ? 32 : 9; l.cyls = big ? 1280 : 80; l.heads = big ? 1 : 2; l.firstId = 1;
         m_c.createBlank(dw::device::Kind::Raw, l, QString());
@@ -1180,6 +1181,14 @@ public:
         m_fat->attach(&m_lin, 0, big ? 40960 * 512 : 737280, &err);
         m_disc.setContainer(&m_c);
         m_disc.addMount({"DOS", std::make_shared<dw::fat::FsVolume>(m_fat)});
+        if (mixed) {
+            dw::device::RawLayout ml;
+            ml.seclen = 256; ml.sectrk = 16; ml.cyls = 16; ml.heads = 1;
+            m_c2.createBlank(dw::device::Kind::Raw, ml, QString());
+            auto mv = std::make_shared<memvol::MemVolume>(&m_c2, 0, 65536);
+            mv->format(&err);
+            m_disc.addMount({"MEM", mv});
+        }
     }
     dw::fs::Disc &disc() override { return m_disc; }
     const dw::fs::Disc &disc() const override { return m_disc; }
@@ -1190,7 +1199,7 @@ public:
     QString readOnlyWhy(int) const override { return readOnly; }
     QString readOnly;
 private:
-    dw::device::Container m_c;
+    dw::device::Container m_c, m_c2;
     dw::device::Linear m_lin;
     std::shared_ptr<dw::fat::Volume> m_fat;
     dw::fs::Disc m_disc;
@@ -1519,6 +1528,17 @@ static void undeleteTests() {
     mw.action(ui::DiscWindow::Act::ShowDeleted)->trigger();
     CHECKQ(mw.shown.value(mw.shown.size() - 1).startsWith("No undelete: ") && mw.shown.last().contains("keeps nothing to undelete a file from"),
            "a filesystem with no undelete says so: " + mw.shown.value(mw.shown.size() - 1));
+    {
+        FatDocument mixed(false, true);
+        fs::Volume *fv = mixed.disc().volume(0);
+        CHECKQ(mixed.disc().transact([&](QString *e) {
+                  return fv->write(fs::Path(), "GONE.TXT", QByteArray(700, 'g'), {}, QDateTime(), false, e) && fv->remove(fs::Path({"GONE.TXT"}), e);
+              }, &err), "a FAT file and a MemVolume beside it; the file deleted: " + err);
+        MapWindow xw(&mixed);
+        xw.action(ui::DiscWindow::Act::ShowDeleted)->trigger();
+        CHECKQ(xw.shown.value(xw.shown.size() - 1) == "1 deleted file shown; no undelete on MEM: MEM keeps nothing to undelete a file from",
+               "volumes that differ: the count, and the one with no undelete named: " + xw.shown.value(xw.shown.size() - 1));
+    }
 
     // the outline of the sector shown: a black ring and a white one, on a white (free) cell and a black (file) one
     fs::UsageMap um;
