@@ -39,16 +39,23 @@ const char *const RetroFilesMime = "application/x-retro-files+json";
 // ------------------------------------------------------------------------------ writing to the host
 
 QString UsedNames::unique(const QString &name, bool keepExtension) {
+    return uniqueAt(name, keepExtension ? name.lastIndexOf('.') : -1);
+}
+
+QString UsedNames::uniqueAt(const QString &name, int at) {
     QString n = name;
-    int dot = keepExtension ? name.lastIndexOf('.') : -1;
     for (int k = 2; has(n); ++k)
-        n = dot > 0 ? name.left(dot) + "_" + QString::number(k) + name.mid(dot) : name + "_" + QString::number(k);
+        n = at > 0 && at < name.size() ? name.left(at) + "_" + QString::number(k) + name.mid(at) : name + "_" + QString::number(k);
     add(n);
     return n;
 }
 
 QString HostPolicy::hostName(const TransferItem &it) const {
     return hostSafeName(it.hostName.isEmpty() ? it.name : it.hostName);
+}
+
+int HostPolicy::uniqueAt(const TransferItem &it, const QString &host) const {
+    return keepExtension(it) && !it.isDir ? host.lastIndexOf('.') : -1;
 }
 
 bool HostPolicy::planNames(const QVector<TransferItem> &, const QString &, QVector<QString> *) const { return false; }
@@ -59,7 +66,8 @@ void HostPolicy::afterFile(const TransferItem &, const QString &, const QString 
 static void writeOne(const TransferItem &x, const QString &absDir, const QString &relDir, UsedNames &used, const QString *planned,
                      const HostPolicy &policy, QStringList *topLevel, QJsonArray *items, QStringList *errors) {
     const QString shown = policy.listedName(x), label = policy.errorLabel(x);
-    const QString host = planned ? *planned : used.unique(policy.hostName(x), policy.keepExtension(x) && !x.isDir);
+    const QString wanted = planned ? QString() : policy.hostName(x);
+    const QString host = planned ? *planned : used.uniqueAt(wanted, policy.uniqueAt(x, wanted));
     const QString abs = absDir + "/" + host, rel = relDir.isEmpty() ? host : relDir + "/" + host;
 
     QJsonObject j;

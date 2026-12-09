@@ -61,6 +61,11 @@ struct SidecarPolicy : HostPolicy {
     }
 };
 
+// A clash's _2 put before a suffix that starts with ',' (Acorn's RISC OS HostFS names, Name,ttt; core v1.9.0).
+struct CommaPolicy : HostPolicy {
+    int uniqueAt(const TransferItem &, const QString &host) const override { return host.lastIndexOf(','); }
+};
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir tmp;
@@ -78,6 +83,20 @@ int main(int argc, char **argv) {
       CHECK(u.unique("noext", true) == "noext" && u.unique("NOEXT", true) == "NOEXT_2", "no extension");
       CHECK(u.unique("x.y", false) == "x.y" && u.unique("X.Y", false) == "X.Y_2", "extension not kept apart");
       UsedNames s(true); CHECK(s.unique("a", false) == "a" && s.unique("A", false) == "A" && s.unique("a", false) == "a_2", "a case-sensitive host keeps both"); }
+    { UsedNames u; CHECK(u.uniqueAt("Prog,ffb", 4) == "Prog,ffb" && u.uniqueAt("prog,FFB", 4) == "prog_2,FFB" && u.uniqueAt("Prog,ffb", -1) == "Prog,ffb_2",
+                         "uniqueAt puts _2 where it is told, or at the end");
+      CHECK(u.uniqueAt("x", 0) == "x" && u.uniqueAt("x", 0) == "x_2", "position 0 is the end (no name starts with _2)"); }
+    {
+        QVector<TransferItem> items;
+        TransferItem d; d.name = "Sub"; d.isDir = true;
+        d.kids << file("Prog,ffb", "a") << file("Prog,ffb", "b");
+        items << file("Game,00001900-00008023", "1") << file("Game,00001900-00008023", "2") << file("Plain", "3") << file("Plain", "4") << d;
+        QStringList top, errors; QJsonArray j;
+        writeHost(items, tmp.path() + "/comma", CommaPolicy(), &top, &j, &errors);
+        CHECK(errors.isEmpty() && top == QStringList({"Game,00001900-00008023", "Game_2,00001900-00008023", "Plain", "Plain_2", "Sub"}),
+              qPrintable("the policy's uniqueAt places _2: " + top.join(",")));
+        CHECK(QFileInfo::exists(tmp.path() + "/comma/Sub/Prog_2,ffb"), "inside a folder too");
+    }
 
     printf("== write, then read back\n");
     QString out = tmp.path() + "/out";

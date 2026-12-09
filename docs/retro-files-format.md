@@ -242,7 +242,8 @@ Common types: `FFF` Text, `FFB` BBC BASIC, `FF8` absolute (machine code), `FFD` 
 writes a typed file as `Name,ttt` (a comma and three hex digits, left off for Text, `FFF`), takes the date
 from the host file's time, and writes an untyped file as `Name,llllllll-eeeeeeee` (load and exec in hex).
 That is a host-file convention, not part of this format: a tool that reads or writes such files converts the
-suffix to and from `load` and `exec`.
+suffix to and from `load` and `exec` (Acorn Disk Wrangler does both; a program's
+`HostPolicy::uniqueAt` keeps a clash's `_2` before the suffix, core v1.9.0).
 
 ### `fat` - DOS FAT attributes (PC, Acorn DOS Plus)
 

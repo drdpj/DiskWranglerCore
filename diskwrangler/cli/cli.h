@@ -41,7 +41,7 @@
 #include <diskwrangler/xfer/importer.h>
 #include <diskwrangler/xfer/retrofiles.h>
 
-#define DW_CORE_VERSION "1.8.0"      // the core tag this source is; raise it with every tag
+#define DW_CORE_VERSION "1.9.0"      // the core tag this source is; raise it with every tag
 
 namespace dw {
 namespace cli {
@@ -82,7 +82,7 @@ struct ConvertOptions {
 };
 
 struct GetOptions {
-    QString sidecars;                    // "inf" or "none"
+    QString sidecars;                    // "inf" or "none"; "hostfs" when the program has "sidecars-hostfs"
     QString userFolders = "auto";        // cpmdw: auto, on, off
     bool trim = false;                   // cpmdw
 };
@@ -173,7 +173,8 @@ struct AppInfo {
     // The options this tool has beyond the common ones: "sides", "diskdefs", "charset", "sidecars", "user-folders",
     // "trim", "title", "dosboot", "container-new", "stamps", "label", "separate-sides", "to-sides", "format-open",
     // "track0" (new and convert: a raw image's track 0 of its own shape at its own size, or padded to a full track),
-    // "atominpc" (put: the host files are AtomInPC files, a 16-byte header before the data).
+    // "atominpc" (put: the host files are AtomInPC files, a 16-byte header before the data), "sidecars-hostfs" (get
+    // --sidecars also takes hostfs: RISC OS HostFS names, Name,ttt, instead of .inf files; core v1.9.0).
     QStringList options;
 };
 

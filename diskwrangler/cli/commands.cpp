@@ -784,7 +784,11 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     go.sidecars = p.value("sidecars", "inf");
     go.userFolders = p.value("user-folders", "auto");
     go.trim = p.has("trim");
-    if (go.sidecars != "inf" && go.sidecars != "none") { c.fail(ExitUsage, "--sidecars is inf or none"); return false; }
+    const bool hostFs = c.app.options.contains("sidecars-hostfs");      // acorndw: RISC OS HostFS names (core v1.9.0)
+    if (go.sidecars != "inf" && go.sidecars != "none" && !(hostFs && go.sidecars == "hostfs")) {
+        c.fail(ExitUsage, hostFs ? "--sidecars is inf, hostfs or none" : "--sidecars is inf or none");
+        return false;
+    }
     if (go.userFolders != "auto" && go.userFolders != "on" && go.userFolders != "off") { c.fail(ExitUsage, "--user-folders is auto, on or off"); return false; }
     QString err;
     int code = ExitFailed;

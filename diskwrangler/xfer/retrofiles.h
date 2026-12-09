@@ -44,6 +44,8 @@ public:
     void add(const QString &n) { m_names.insert(key(n)); }
     // The name if it is free, else name_2, name_3 ... (before the extension when keepExtension and there is one); taken.
     QString unique(const QString &name, bool keepExtension);
+    // The same, the _2 put in at position at (-1 or out of range: at the end). Core v1.9.0.
+    QString uniqueAt(const QString &name, int at);
 private:
     QString key(const QString &n) const { return m_sensitive ? n : n.toLower(); }
     bool m_sensitive;
@@ -59,6 +61,9 @@ public:
     virtual QString hostName(const TransferItem &it) const;
     // Is the extension kept apart when a clash adds _2? (FAT names: "AUTOEXEC_2.BAT")
     virtual bool keepExtension(const TransferItem &) const { return false; }
+    // Where a clash's _2 goes in host, the name hostName gave (-1: at the end). The default: before the extension
+    // when keepExtension, else at the end. Acorn's RISC OS HostFS names put it before ",ttt" (core v1.9.0).
+    virtual int uniqueAt(const TransferItem &it, const QString &host) const;
     // The "name" the document lists the item under.
     virtual QString listedName(const TransferItem &it) const { return it.name; }
     // A folder (under the host folder) that a top-level item goes into; empty for the host folder itself.
