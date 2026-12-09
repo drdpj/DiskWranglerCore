@@ -24,7 +24,9 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QLayout>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
@@ -61,7 +63,51 @@ DiscWindow::~DiscWindow() {
 
 // ------------------------------------------------------------------------------------------- setting up
 
+namespace {
+// Keeps a window at least as wide as all its menus (core v1.10.0), so it can't be made so narrow that some of them
+// fold away behind the menu bar's extension button. The bar's size hint is its full width, however narrow it is, but
+// QMainWindow's layout counts only the bar's height; so the window's minimum width is set to the wider of the bar and
+// what the layout needs, and set again when either changes (the minimum height stays the layout's).
+class MenuBarFloor : public QObject {
+public:
+    MenuBarFloor(QMainWindow *w, QMenuBar *bar) : QObject(w), m_window(w), m_bar(bar) {
+        bar->installEventFilter(this);
+        w->installEventFilter(this);
+        later();
+    }
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override {
+        switch (e->type()) {
+        case QEvent::ActionAdded: case QEvent::ActionRemoved: case QEvent::ActionChanged:
+        case QEvent::FontChange: case QEvent::StyleChange: case QEvent::Polish: case QEvent::LayoutRequest:
+            if (o == m_bar || o == m_window) later();
+            break;
+        default:
+            break;
+        }
+        return QObject::eventFilter(o, e);
+    }
+
+private:
+    void later() {                          // once the bar and the layout have taken the change in
+        if (m_pending) return;
+        m_pending = true;
+        QTimer::singleShot(0, this, [this] { m_pending = false; update(); });
+    }
+    void update() {
+        int w = m_bar->sizeHint().width();
+        if (m_window->layout()) w = qMax(w, m_window->layout()->totalMinimumSize().width());
+        if (m_window->minimumWidth() != w) m_window->setMinimumWidth(w);
+    }
+    QMainWindow *m_window;
+    QMenuBar *m_bar;
+    bool m_pending = false;
+};
+} // namespace
+
 void DiscWindow::setupKit() {
+    new MenuBarFloor(this, menuBar());
     m_groups = paneGroups();
     if (m_groups.isEmpty()) m_groups << QString();
     for (const QString &g : m_groups) {

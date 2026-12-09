@@ -6,6 +6,8 @@
 // layout), the plain text and hex views, the viewer registry (order, replacing, choosing the view to open on) and the
 // viewer dialog built on it (view menu, a view's check boxes, the 1 MiB limit, "Save as text" names). Run offscreen.
 #include <QApplication>
+#include <QMainWindow>
+#include <QMenuBar>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDir>
@@ -578,6 +580,29 @@ static void kitTests() {
         CHECK(!w.action(dw::ui::DiscWindow::Act::Save)->isEnabled() && !w.deleteFiles({Item(0, Path({"z.txt"}))}, &err) && err == "read-only: a test",
               "read-only: Save off, Delete refused");
         doc.readOnly.clear();
+    }
+
+    printf("== window kit: never narrower than its menus or its pane (core v1.10.0)\n");
+    {
+        memvol::MemDocument doc(1, "/tmp/kit-menus.img");
+        KitWindow w(&doc);
+        dw::ui::VolumePane *p = w.pane();
+        for (const char *m : {"&File", "&Edit", "&View", "&Disc", "&Tools", "&Window", "&Help", "A long menu name", "Another long one"})
+            w.menuBar()->addMenu(m);
+        w.show();
+        QApplication::processEvents();
+        QApplication::processEvents();
+        const int bar = w.menuBar()->sizeHint().width();
+        CHECK(bar > p->minimumWidth() && w.minimumWidth() == bar, "menus wider than the pane: the window's minimum is the menu bar's width");
+        const int height = w.minimumHeight();
+        p->setMinimumWidth(bar + 100);
+        QApplication::processEvents();
+        QApplication::processEvents();
+        CHECK(w.minimumWidth() >= bar + 100 && w.minimumHeight() == height, "a pane wider than the menus: the pane's; the height is the layout's");
+        dw::setupTreeColumns(p, {{"Name", "", false}, {"Size", "100000", true}});
+        QApplication::processEvents();
+        QApplication::processEvents();
+        CHECK(w.minimumWidth() == bar, "and back to the menus'");
     }
 
     printf("== window kit: two mounts in one group; Extract\n");
@@ -1613,10 +1638,117 @@ int main(int argc, char **argv) {
         QTreeWidget t;
         setupTreeColumns(&t, {{"Name", "", false}, {"Attr", "R/O SYS", false}, {"Size", "1048576", true}});
         CHECK(t.columnCount() == 3 && t.headerItem()->text(0) == "Name" && t.headerItem()->text(1) == "Attr" && t.headerItem()->text(2) == QString("Size") + NumPad, "headers; a number column's has the pad");
-        CHECK(t.header()->sectionResizeMode(0) == QHeaderView::Stretch && t.header()->sectionResizeMode(1) == QHeaderView::Interactive && !t.header()->stretchLastSection(), "Name takes the spare width");
+        CHECK(t.header()->sectionResizeMode(0) == QHeaderView::Interactive && t.header()->sectionResizeMode(1) == QHeaderView::Interactive && t.header()->sectionResizeMode(2) == QHeaderView::Interactive && !t.header()->stretchLastSection(), "every column can be dragged; none stretches");
         CHECK(t.columnWidth(2) > t.columnWidth(1) - 100 && t.columnWidth(1) > 0 && t.minimumWidth() > t.columnWidth(1) + t.columnWidth(2), "columns sized from the font; the tree can't be made narrower than they need");
         CHECK(t.headerItem()->textAlignment(2) & Qt::AlignRight, "numbers are right-aligned");
         CHECK(t.selectionMode() == QAbstractItemView::ExtendedSelection && t.uniformRowHeights() && t.contextMenuPolicy() == Qt::CustomContextMenu, "selection, rows, context menu");
+        // The columns always fill the pane and never scroll sideways; dragging an edge moves that edge alone, the last
+        // column on the right-hand edge; no column narrower than its heading; Name takes or gives the pane's changes
+        // (core v1.10.0).
+        auto total = [&t] { return t.columnWidth(0) + t.columnWidth(1) + t.columnWidth(2); };
+        const QFontMetrics fm(t.font());
+        const int attr = t.columnWidth(1), size = t.columnWidth(2);
+        CHECK(t.horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff, "never a sideways scroll bar");
+        t.resize(t.minimumWidth() + 200, 300);
+        t.show();
+        QApplication::processEvents();
+        const int vw = t.viewport()->width();
+        CHECK(total() == vw && t.columnWidth(1) == attr && t.columnWidth(2) == size && t.columnWidth(0) == vw - attr - size, "shown: each column its sample's width, Name the rest, the last on the right-hand edge, as before");
+        const int name = t.columnWidth(0);
+        t.header()->resizeSection(1, attr - 10);
+        CHECK(t.columnWidth(0) == name && t.columnWidth(2) == size + 10 && total() == vw, "a narrower column: Name stays, the column after it widens");
+        t.header()->resizeSection(1, attr);
+        CHECK(t.columnWidth(0) == name && t.columnWidth(2) == size && total() == vw, "wider again: the column after it gives the width back");
+        const int sizeMin = fm.horizontalAdvance(QString("Size") + NumPad);
+        t.header()->resizeSection(1, attr + 1000);
+        CHECK(t.columnWidth(0) == name && t.columnWidth(2) >= sizeMin && t.columnWidth(2) < sizeMin + 40 && total() == vw, "wider than the room: the column after it gives way down to its heading, then the drag stops");
+        t.header()->resizeSection(1, attr);
+        CHECK(t.columnWidth(0) == name && t.columnWidth(2) == vw - name - attr, "the width comes back to the column after it");
+        t.header()->resizeSection(2, 2);
+        CHECK(t.columnWidth(2) == vw - name - attr && total() == vw, "the last column can't be dragged off the right-hand edge");
+        t.header()->resizeSection(1, 2);
+        t.header()->resizeSection(0, 2);
+        CHECK(t.columnWidth(1) > fm.horizontalAdvance("Attr") && t.columnWidth(0) > fm.horizontalAdvance("Name") && total() == vw, "no column narrower than its heading; the last still reaches the edge");
+        t.header()->resizeSection(0, name);
+        t.header()->resizeSection(1, attr);
+        t.header()->resizeSection(2, size);
+        CHECK(t.columnWidth(0) == name && t.columnWidth(1) == attr && t.columnWidth(2) == size, "back as shown");
+        t.header()->resizeSection(0, name + 10);
+        CHECK(t.columnWidth(0) == name + 10 && t.columnWidth(1) == attr - 10 && t.columnWidth(2) == size, "Name's edge to the right: Name widens, the column after it narrows, the rest stay put");
+        t.header()->resizeSection(0, name - 20);
+        CHECK(t.columnWidth(0) == name - 20 && t.columnWidth(1) == attr + 20 && t.columnWidth(2) == size, "and to the left: Name narrows, the column after it widens");
+        t.header()->resizeSection(0, name + 1000);
+        CHECK(t.columnWidth(1) > fm.horizontalAdvance("Attr") && t.columnWidth(1) < fm.horizontalAdvance("Attr") + 40 && t.columnWidth(2) == size && total() == vw, "past the next column's heading the drag stops; the last column doesn't move");
+        t.header()->resizeSection(0, name);
+        CHECK(t.columnWidth(0) == name && t.columnWidth(1) == attr && t.columnWidth(2) == size, "back as shown again");
+        t.resize(t.width() + 100, 300);
+        QApplication::processEvents();
+        CHECK(t.viewport()->width() == vw + 100 && t.columnWidth(0) == name + 100 && t.columnWidth(1) == attr && t.columnWidth(2) == size, "a wider pane: Name takes the room");
+        t.header()->resizeSection(1, attr + 150);
+        t.resize(t.minimumWidth(), 300);
+        QApplication::processEvents();
+        CHECK(total() == t.viewport()->width() && t.columnWidth(0) >= fm.horizontalAdvance("Name") && t.columnWidth(2) >= sizeMin && t.columnWidth(1) <= attr + 150, "the narrowest pane: Name gives first, then the others, and the columns still fit");
+        {   // In a window: the window's right-hand edge follows a drag (core v1.10.0)
+            QMainWindow mw;
+            auto *u = new QTreeWidget;
+            setupTreeColumns(u, {{"Name", "", false}, {"Attr", "R/O SYS", false}, {"Size", "1048576", true}});
+            mw.setCentralWidget(u);
+            mw.move(0, 0);
+            mw.resize(u->minimumWidth() + 100, 300);
+            mw.show();
+            QApplication::processEvents();
+            auto cols = [u] { return QVector<int>{u->columnWidth(0), u->columnWidth(1), u->columnWidth(2)}; };
+            auto fits = [u] { return u->columnWidth(0) + u->columnWidth(1) + u->columnWidth(2) == u->viewport()->width(); };
+            auto drag = [u](int c, int w) { u->header()->resizeSection(c, w); QApplication::processEvents(); QApplication::processEvents(); };
+            const int W = mw.width();
+            const QVector<int> c0 = cols();
+            CHECK(fits() && c0[1] == attr && c0[2] == size, "in a window: shown as before");
+            drag(1, c0[1] + 40);
+            CHECK(mw.width() == W + 40 && cols() == QVector<int>({c0[0], c0[1] + 40, c0[2]}) && fits(), "a wider column: only it changes, the window grows, the last column stays on its edge");
+            drag(1, c0[1]);
+            CHECK(mw.width() == W && cols() == c0 && fits(), "narrower again: the window shrinks back");
+            drag(0, c0[0] + 30);
+            CHECK(mw.width() == W + 30 && cols() == QVector<int>({c0[0] + 30, c0[1], c0[2]}) && fits(), "Name's edge too: the columns after it slide along");
+            drag(2, c0[2] + 20);
+            CHECK(mw.width() == W + 50 && cols() == QVector<int>({c0[0] + 30, c0[1], c0[2] + 20}) && fits(), "the last column's edge moves the window's");
+            drag(2, c0[2]);
+            drag(0, c0[0]);
+            CHECK(mw.width() == W && cols() == c0, "back as shown");
+            const int least = qMax(mw.minimumWidth(), mw.minimumSizeHint().width());
+            CHECK(W - least >= 90 && W - least <= 110, "the test window is about 100 wider than its minimum");
+            drag(0, c0[0] - (W - least) - 25);
+            CHECK(mw.width() == least && cols() == QVector<int>({c0[0] - (W - least) - 25, c0[1] + 25, c0[2]}) && fits(), "at its minimum the window stops; the rest goes to the next column");
+            drag(0, c0[0] - (W - least));
+            drag(1, c0[1]);
+            mw.resize(W, 300);
+            QApplication::processEvents();
+            CHECK(cols() == c0, "resized back by hand: Name takes the room");
+            auto *row = new QTreeWidgetItem(u);
+            row->setText(1, "a much longer attribute text than the sample");
+            const int wantAttr = u->fontMetrics().horizontalAdvance(row->text(1));
+            emit u->header()->sectionHandleDoubleClicked(1);
+            QApplication::processEvents();
+            QApplication::processEvents();
+            CHECK(u->columnWidth(1) >= wantAttr && mw.width() == W + u->columnWidth(1) - c0[1] && u->columnWidth(0) == c0[0] && fits(), "a double-click on an edge fits the column to its contents; the window follows");
+            delete row;
+            drag(1, c0[1]);
+            mw.showMaximized();
+            QApplication::processEvents();
+            QApplication::processEvents();
+            const int M = mw.width();
+            const QVector<int> m0 = cols();
+            drag(1, m0[1] + 20);
+            CHECK(mw.width() == M && cols() == QVector<int>({m0[0], m0[1] + 20, m0[2] - 20}) && fits(), "maximised, the window can't follow: the next column gives way");
+        }
+        {
+            QTreeWidget u;
+            setupTreeColumns(&u, {{"Name", "", false}, {"Attr", "R/O SYS", false}, {"Size", "1048576", true}});
+            u.resize(50, 50);
+            QApplication::processEvents();
+            CHECK(u.columnWidth(1) == attr && u.columnWidth(2) == size, "not shown yet: the columns keep their widths");
+        }
+        setupTreeColumns(&t, {{"Name", "", false}, {"Type", "Text", false}, {"Size", "1048576", true}});
+        CHECK(t.findChildren<QObject *>(TreeColumnFit::Name, Qt::FindDirectChildrenOnly).size() == 1 && t.headerItem()->text(1) == "Type", "set up again: one fitter");
         auto *it = new QTreeWidgetItem(&t);
         setNumCell(it, 2, "42");
         CHECK(it->text(2) == QString("42") + NumPad && (it->textAlignment(2) & Qt::AlignRight), "a number cell");
