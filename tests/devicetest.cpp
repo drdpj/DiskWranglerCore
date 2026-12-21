@@ -317,6 +317,47 @@ int main(int argc, char **argv) {
         CHECK(q.writeStored(16 * 128 - 1, "AB", &err) && q.read(0, 0, 15, &b) && b.endsWith('A') && q.read(1, 0, 0, &b) && b.startsWith('B'),
               "a write across it");
 
+        // Research Machines' IDC and FORMAT record head 0 in the IDs on both sides (RawLayout::idHead): an ImageDisk
+        // file's side-1 tracks get the head byte 0x41 and a head map of zeros, as every real two-sided RM disc has
+        RawLayout two = rm;
+        two.heads = 2; two.idHead = 0;
+        Container h0;
+        h0.createBlank(Kind::Imd, two, QString());
+        CHECK(h0.reshapeTrack(0, 1, 16, 128, 1, 2, &err), "side 1's own FM track 0");
+        CHECK(h0.sector(0, 1, 0) && h0.sector(0, 1, 0)->h == 0 && h0.sector(2, 1, 8) && h0.sector(2, 1, 8)->h == 0, "head 0 in side 1's IDs");
+        CHECK(h0.saveAs(d + "/h0.imd", Kind::Imd, &err), "saved as ImageDisk: " + err);
+        {
+            const QByteArray f = slurp(d + "/h0.imd");
+            int at = f.indexOf(char(0x1A)) + 1, side1 = 0, mapped = 0;
+            while (at + 5 <= f.size()) {                          // walk the tracks: mode, cyl, head, count, size
+                const int head = quint8(f[at + 2]), n = quint8(f[at + 3]), size = 128 << quint8(f[at + 4]);
+                at += 5 + n;
+                if ((head & 0x3F) == 1) {
+                    ++side1;
+                    if (head == 0x41 && f.mid(at, n) == QByteArray(n, '\0')) ++mapped;
+                }
+                if (head & 0x80) at += n;
+                if (head & 0x40) at += n;
+                for (int k = 0; k < n; ++k) at += quint8(f[at]) % 2 == 0 ? 2 : 1 + size;
+            }
+            CHECK(side1 == 3 && mapped == 3, QString("every side-1 track: head byte 0x41, head map of zeros (%1 of %2)").arg(mapped).arg(side1));
+        }
+        Container back;
+        CHECK(back.open(d + "/h0.imd", &err) && back.sector(1, 1, 0) && back.sector(1, 1, 0)->h == 0 && back.sectorCount(1, 1) == 9,
+              "read back: still side 1, head 0 in the IDs");
+        CHECK(back.saveAs(d + "/h0.dsk", Kind::Edsk, &err) && back.sector(1, 1, 0) && back.sector(1, 1, 0)->h == 0, "kept in extended DSK: " + err);
+        RawLayout raw = two;
+        raw.mode = 2; raw.seclen = 128; raw.sectrk = 16;
+        Container hr;
+        hr.createBlank(Kind::Raw, raw, QString());
+        CHECK(hr.sector(1, 1, 0) && hr.sector(1, 1, 0)->h == 0 && hr.saveAs(d + "/h0r.imd", Kind::Imd, &err), "a raw layout's IDs too: " + err);
+        CHECK(back.open(d + "/h0r.imd", &err) && back.sector(2, 1, 15) && back.sector(2, 1, 15)->h == 0, "and its ImageDisk copy");
+        Container h1;                                             // by default the physical head, as before
+        RawLayout dflt = two;
+        dflt.idHead = -1;
+        h1.createBlank(Kind::Imd, dflt, QString());
+        CHECK(h1.reshapeTrack(0, 1, 16, 128, 1, 2, &err) && h1.sector(0, 1, 0)->h == 1 && h1.sector(1, 1, 0)->h == 1, "otherwise H = 1 on side 1");
+
         Container bad;
         bad.createBlank(Kind::Imd, dd, QString());
         bad.reshapeTrack(0, 0, 10, 256, 1, 2, &err);

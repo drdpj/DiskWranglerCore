@@ -1053,3 +1053,11 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    colour, it vanished on a white cell in a dark theme). See "Undelete" above. Tests: `usagetest`, `clitest` and
    `uitest` sections, `fatundelete` (`tests/fat_undelete_check.py`: an independent reader, and discs mtools makes and
    deletes files on, undeleted and read back by mtools, `fsck.fat -n` clean). `DW_CORE_VERSION` is 1.8.0.
+12. **The head in the sector IDs (core v1.11.0, CP/M Disk Wrangler issue #11).** `RawLayout::idHead` (default -1:
+   the physical head, as before) is the head number `createBlank`, `setRawLayout` and `reshapeTrack` record in every
+   sector ID. Research Machines' disc controller and FORMAT write head 0 on side 1 too, so CP/M Disk Wrangler sets 0
+   for its RM formats; an ImageDisk file then gets the head byte 0x41 and a head map of zeros (the writer already
+   wrote a map whenever an ID's head differs from the track's), a DSK file H = 0. Opt-in: Acorn and FLEX Disk
+   Wrangler, which never set it, see no change. Tests: `devicetest` (the head bytes and map of the file written, the
+   IDs read back from ImageDisk and extended DSK, a raw layout's IDs, the default unchanged). `DW_CORE_VERSION` is
+   1.11.0.

@@ -88,6 +88,9 @@ struct RawLayout {
     int mode = -1;                       // IMD mode for Save As
     int t0sectrk = 0, t0seclen = 0;      // cylinder 0 (on each side) has its own shape, e.g. FM 16 x 128
     bool sideBySide = false;             // the file holds all of side 0, then all of side 1
+    int idHead = -1;                     // the head number recorded in every sector ID; -1: the physical head.
+                                         // 0 for discs whose controller writes head 0 on both sides (Research
+                                         // Machines' IDC and FORMAT): an ImageDisk file then gets a head map
     bool valid() const { return seclen > 0 && sectrk > 0 && cyls > 0 && heads > 0; }
     qint64 trackBytes() const { return qint64(seclen) * sectrk; }
     qint64 track0Bytes() const { return t0sectrk > 0 ? qint64(t0sectrk) * t0seclen : trackBytes(); }

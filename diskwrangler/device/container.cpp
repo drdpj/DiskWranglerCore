@@ -123,7 +123,7 @@ void Container::createBlank(Kind kind, const RawLayout &l, const QString &commen
             t.mode = l.mode;
             for (int s = 0; s < l.sectrk; ++s) {
                 Sector x;
-                x.c = quint8(c); x.h = quint8(h); x.r = l.firstId + s; x.n = quint8(qMax(0, sizeCode(l.seclen)));
+                x.c = quint8(c); x.h = quint8(l.idHead >= 0 ? l.idHead : h); x.r = l.firstId + s; x.n = quint8(qMax(0, sizeCode(l.seclen)));
                 x.size = l.seclen;
                 x.data = QByteArray(l.seclen, char(0xE5));
                 x.imdType = 2;
@@ -145,7 +145,7 @@ bool Container::reshapeTrack(int cyl, int head, int sectrk, int seclen, int firs
     t.mode = mode;
     for (int s = 0; s < sectrk; ++s) {
         Sector x;
-        x.c = quint8(cyl); x.h = quint8(head); x.r = firstId + s; x.n = quint8(qMax(0, sizeCode(seclen)));
+        x.c = quint8(cyl); x.h = quint8(m_layout.idHead >= 0 ? m_layout.idHead : head); x.r = firstId + s; x.n = quint8(qMax(0, sizeCode(seclen)));
         x.size = seclen;
         x.data = QByteArray(seclen, char(0xE5));
         x.imdType = 2;
@@ -175,7 +175,7 @@ bool Container::setRawLayout(const RawLayout &l, QString *err) {
             int n = t0 ? l.t0sectrk : l.sectrk, size = t0 ? l.t0seclen : l.seclen;
             for (int s = 0; s < n; ++s) {
                 Sector x;
-                x.c = quint8(c); x.h = quint8(h); x.r = l.firstId + s; x.n = quint8(qMax(0, t0 ? sizeCode(size) : sc));
+                x.c = quint8(c); x.h = quint8(l.idHead >= 0 ? l.idHead : h); x.r = l.firstId + s; x.n = quint8(qMax(0, t0 ? sizeCode(size) : sc));
                 x.size = size;
                 x.fileOffset = l.trackOffset(c, h) + qint64(s) * size;
                 t.secs.append(x);
