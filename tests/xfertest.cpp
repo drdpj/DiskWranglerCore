@@ -63,6 +63,17 @@ struct SidecarPolicy : HostPolicy {
     }
 };
 
+// The same with the sidecar named to the core, which writes it (core v1.15.0), and each side's files in a folder.
+struct PlannedSidecarPolicy : HostPolicy {
+    QString topFolder(const TransferItem &it) const override {
+        return it.sourceFs == "dfs2" ? QString("Drive 2") : QString();
+    }
+    QString sidecarName(const TransferItem &it, const QString &host) const override {
+        return it.sourceFs == "fat" ? QString() : host + ".inf";
+    }
+    QByteArray sidecar(const TransferItem &it) const override { return it.name.toLatin1() + "\n"; }
+};
+
 // A clash's _2 put before a suffix that starts with ',' (Acorn's RISC OS HostFS names, Name,ttt; core v1.9.0).
 struct CommaPolicy : HostPolicy {
     int uniqueAt(const TransferItem &, const QString &host) const override { return host.lastIndexOf(','); }
@@ -171,6 +182,45 @@ int main(int argc, char **argv) {
         CHECK(errors.isEmpty(), "no errors with sidecars");
         CHECK(top == QStringList({"BOOT", "BOOT.inf", "AUTOEXEC.BAT", "AUTOEXEC.BAT.inf", "autoexec_2.bat", "autoexec_2.bat.inf", "Sub"}), qPrintable("sidecars are listed and kept unique: " + top.join(",")));
         CHECK(j[0].toObject().value("name") == "$.BOOT" && slurp(tmp.path() + "/side/Sub/in.txt") == "z" && QFileInfo::exists(tmp.path() + "/side/Sub/in.txt.inf"), "listed names; a sidecar inside a folder");
+    }
+
+    printf("== what would be overwritten\n");
+    {
+        TransferItem sub; sub.name = "Sub"; sub.isDir = true;
+        sub.kids << file("Inner", "in") << file("inner", "in too");
+        TransferItem side2 = file("Boot", "two"); side2.sourceFs = "dfs2";
+        TransferItem plain = file("Plain", "p"); plain.sourceFs = "fat";
+        const QVector<TransferItem> items{file("Boot", "one"), side2, plain, sub};
+        const QString dir = tmp.path() + "/plan";
+        const PlannedSidecarPolicy policy;
+        QDir().mkpath(dir);
+        const auto over = [&] { return HostPlan(items, dir, policy).overwritten(); };
+        CHECK(over().isEmpty() && QDir(dir).isEmpty(), "an empty folder: nothing, and making a plan writes nothing");
+        QDir().mkpath(dir + "/Sub");
+        QDir().mkpath(dir + "/Plain");
+        spit(dir + "/Sub/Other", "mine");
+        CHECK(over().isEmpty(), "folders, and files of other names in them: nothing is lost");
+        spit(dir + "/Boot.inf", "mine");
+        CHECK(over() == QStringList("Boot.inf"), qPrintable("a sidecar only: " + over().join(",")));
+        spit(dir + "/Drive 2/Boot", "mine");
+        spit(dir + "/Sub/inner_2", "mine");
+        CHECK(over() == QStringList({"Boot.inf", "Drive 2/Boot", "Sub/inner_2"}),
+              qPrintable("in the policy's folder, in a folder, a name made unique: " + over().join(",")));
+        CHECK(slurp(dir + "/Boot.inf") == "mine" && slurp(dir + "/Drive 2/Boot") == "mine", "asking changes nothing");
+#ifdef Q_OS_UNIX
+        QFile::link(dir + "/nowhere", dir + "/Boot");
+        CHECK(over().value(0) == "Boot", "a broken link counts");
+#endif
+        QStringList top, errors; QJsonArray j;
+        QDir().rmdir(dir + "/Plain");
+        HostPlan(items, dir, policy).write(&top, &j, &errors);
+        CHECK(errors.isEmpty() && top == QStringList({"Boot", "Boot.inf", "Drive 2", "Plain", "Sub"}),
+              qPrintable("then written, the sidecars listed: " + top.join(",") + errors.join(";")));
+        CHECK(slurp(dir + "/Boot.inf") == "Boot\n" && slurp(dir + "/Drive 2/Boot") == "two" &&
+                  slurp(dir + "/Drive 2/Boot.inf") == "Boot\n" &&
+                  slurp(dir + "/Sub/inner_2") == "in too" && slurp(dir + "/Sub/Other") == "mine",
+              "under the names asked about, and nothing else touched");
+        CHECK(over().size() == 9, qPrintable("again: every file it wrote: " + over().join(",")));
     }
 
     printf("== refusing unsafe or damaged lists\n");

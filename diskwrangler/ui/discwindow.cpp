@@ -40,7 +40,6 @@
 #include <diskwrangler/app/handoff.h>
 #include <diskwrangler/ui/discmap.h>
 #include <diskwrangler/ui/handoffdialog.h>
-#include <diskwrangler/xfer/hostname.h>
 #include <diskwrangler/xfer/mime.h>
 
 namespace dw {
@@ -671,10 +670,20 @@ bool DiscWindow::exportDeleted(int mount, const fs::Deleted &d, TransferItem *ou
     return false;
 }
 
-// The host name policy gives one item extracted by itself.
-static QString hostNameOf(const TransferItem &t, const xfer::HostPolicy &policy, const QString &dir) {
-    QVector<QString> planned;
-    return policy.planNames({t}, dir, &planned) && planned.size() == 1 ? planned.first() : policy.hostName(t);
+QString DiscWindow::overwriteQuestion(const QStringList &files) {
+    if (files.size() == 1) return files.first() + " already exists in that folder. Overwrite it?";
+    const int most = 10;
+    QString names = QStringList(files.mid(0, most)).join(", ");
+    if (files.size() > most) names += QString(" and %1 more").arg(files.size() - most);
+    return QString("%1 files already exist in that folder: %2. Overwrite them?")
+        .arg(QString::number(files.size()), names);
+}
+
+bool DiscWindow::confirmOverwrite(const xfer::HostPlan &plan) {
+    const QStringList files = plan.overwritten();
+    return files.isEmpty() || autoAnswer ||
+           QMessageBox::question(this, "Extract", overwriteQuestion(files), QMessageBox::Yes | QMessageBox::No,
+                                 QMessageBox::No) == QMessageBox::Yes;
 }
 
 bool DiscWindow::extractOneDeleted(bool dates) {
@@ -694,14 +703,11 @@ bool DiscWindow::extractOneDeleted(bool dates) {
     if (dir.isEmpty()) return true;
     AppSettings().setValue("extractDir", dir);
     const std::shared_ptr<xfer::HostPolicy> policy = hostPolicy({item});
-    const QString host = hostNameOf(item, *policy, dir);
-    if (hostNameTaken(dir + "/" + host) && !autoAnswer &&
-        QMessageBox::question(this, "Extract", host + " already exists in that folder. Overwrite it?") !=
-            QMessageBox::Yes)
-        return true;
+    xfer::HostPlan plan({item}, dir, *policy);
+    if (!confirmOverwrite(plan)) return true;
     QStringList errors;
     QJsonArray json;
-    xfer::writeHost({item}, dir, *policy, nullptr, &json, &errors);
+    plan.write(nullptr, &json, &errors);
     if (!errors.isEmpty()) message("Extract", errors.join("\n"));
     else showMessage(QString("Extracted the deleted file %1 to %2").arg(d.name, dir));
     return true;
@@ -1030,13 +1036,17 @@ void DiscWindow::extractSelected() {
     QString dir = QFileDialog::getExistingDirectory(this, "Extract to folder", AppSettings().value("extractDir").toString());
     if (dir.isEmpty()) return;
     AppSettings().setValue("extractDir", dir);
-    int n = 0;
-    QStringList errors;
-    QJsonArray j;
+    QVector<TransferItem> t;
     QString err;
-    if (!extractTo(items, dir, &n, &errors, &j, &err)) { message("Extract", err); return; }
+    if (!exportItems(items, &t, &err)) { message("Extract", err); return; }
+    const std::shared_ptr<xfer::HostPolicy> policy = hostPolicy(t);
+    xfer::HostPlan plan(t, dir, *policy);
+    if (!confirmOverwrite(plan)) return;
+    QStringList errors;
+    QJsonArray json;
+    plan.write(nullptr, &json, &errors);
     if (!errors.isEmpty()) message("Extract", errors.join("\n"));
-    showMessage(extractedMessage(n, dir));
+    showMessage(extractedMessage(t.size(), dir));
 }
 
 bool DiscWindow::extractTo(const QVector<Item> &items, const QString &dir, int *files, QStringList *errors, QJsonArray *json,

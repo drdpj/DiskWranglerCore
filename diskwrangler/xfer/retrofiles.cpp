@@ -63,77 +63,156 @@ bool HostPolicy::planNames(const QVector<TransferItem> &, const QString &, QVect
 void HostPolicy::afterFile(const TransferItem &, const QString &, const QString &, const QString &, UsedNames &,
                            QStringList *, QStringList *) const {}
 
-static void writeOne(const TransferItem &x, const QString &absDir, const QString &relDir, UsedNames &used, const QString *planned,
-                     const HostPolicy &policy, QStringList *topLevel, QJsonArray *items, QStringList *errors) {
-    const QString shown = policy.listedName(x), label = policy.errorLabel(x);
-    const QString wanted = planned ? QString() : policy.hostName(x);
-    const QString host = planned ? *planned : used.uniqueAt(wanted, policy.uniqueAt(x, wanted));
-    const QString abs = absDir + "/" + host, rel = relDir.isEmpty() ? host : relDir + "/" + host;
+static QString under(const QString &relDir, const QString &name) {
+    return relDir.isEmpty() ? name : relDir + "/" + name;
+}
 
+HostPlan::HostPlan(const QVector<TransferItem> &items, const QString &hostDir, const HostPolicy &policy)
+    : m_items(items), m_dir(hostDir), m_policy(policy) {
+    QVector<QString> planned;
+    const bool havePlan = policy.planNames(m_items, hostDir, &planned) && planned.size() == m_items.size();
+    m_nodes.reserve(m_items.size());
+    for (int i = 0; i < m_items.size(); ++i)
+        m_nodes.append(planOne(m_items[i], policy.topFolder(m_items[i]), havePlan ? &planned[i] : nullptr));
+}
+
+HostPlan::Node HostPlan::planOne(const TransferItem &x, const QString &relDir, const QString *planned) {
+    UsedNames &used = m_used[relDir];
+    Node n;
+    n.item = &x;
+    if (planned) {
+        n.host = *planned;
+    } else {
+        const QString wanted = m_policy.hostName(x);
+        n.host = used.uniqueAt(wanted, m_policy.uniqueAt(x, wanted));
+    }
+    if (x.isDir) {
+        for (const TransferItem &k : x.kids) n.kids.append(planOne(k, under(relDir, n.host), nullptr));
+        return n;
+    }
+    const QString sidecar = m_policy.sidecarName(x, n.host);
+    if (!sidecar.isEmpty()) n.sidecar = used.unique(sidecar, false);
+    return n;
+}
+
+QString HostPlan::absolute(const QString &relDir, const QString &name) const {
+    return m_dir + "/" + under(relDir, name);
+}
+
+QStringList HostPlan::overwritten() const {
+    QStringList out;
+    for (const Node &n : m_nodes) addOverwritten(n, m_policy.topFolder(*n.item), &out);
+    return out;
+}
+
+void HostPlan::addOverwritten(const Node &n, const QString &relDir, QStringList *out) const {
+    for (const Node &k : n.kids) addOverwritten(k, under(relDir, n.host), out);
+    if (n.item->isDir) return;
+    for (const QString &name : {n.host, n.sidecar}) {
+        if (name.isEmpty()) continue;
+        const QString path = absolute(relDir, name);
+        if (hostNameTaken(path) && !QFileInfo(path).isDir()) out->append(under(relDir, name));
+    }
+}
+
+void HostPlan::write(QStringList *topLevel, QJsonArray *jsonItems, QStringList *errors) {
+    QDir().mkpath(m_dir);
+    QSet<QString> folders;
+    for (const Node &n : std::as_const(m_nodes)) {
+        const QString folder = m_policy.topFolder(*n.item);
+        if (!folder.isEmpty() && !folders.contains(folder)) {
+            folders.insert(folder);
+            if (!makeTopFolder(folder, {topLevel, jsonItems, errors})) continue;
+        }
+        writeOne(n, folder, {folder.isEmpty() ? topLevel : nullptr, jsonItems, errors});
+    }
+}
+
+bool HostPlan::makeTopFolder(const QString &folder, const Out &out) const {
+    if (!QDir().mkpath(m_dir + "/" + folder)) {
+        out.errors->append("cannot create folder " + folder);
+        return false;
+    }
+    QJsonObject d;
+    d["path"] = folder;
+    d["type"] = "directory";
+    d["name"] = folder;
+    out.json->append(d);
+    if (out.topLevel) out.topLevel->append(folder);
+    return true;
+}
+
+// What the document says of an item written at rel.
+static QJsonObject described(const TransferItem &x, const QString &rel, const HostPolicy &policy) {
     QJsonObject j;
     j["path"] = rel;
     j["type"] = x.isDir ? "directory" : "file";
-    j["name"] = shown;
+    j["name"] = policy.listedName(x);
     if (!x.attrs.isEmpty()) {
         QJsonObject attrs;
         for (auto a = x.attrs.begin(); a != x.attrs.end(); ++a) attrs[a.key()] = a.value();
         j["attributes"] = attrs;
     }
     if (x.when.isValid()) j["modified"] = x.when.toString("yyyy-MM-ddTHH:mm:ss");
+    return j;
+}
 
-    if (x.isDir) {
-        if (!QDir().mkpath(abs)) { errors->append(QString("%1: cannot create folder %2").arg(label, abs)); return; }
-        items->append(j);
-        if (topLevel) topLevel->append(rel);
-        UsedNames inner;
-        for (const TransferItem &k : x.kids) writeOne(k, abs, rel, inner, nullptr, policy, nullptr, items, errors);
+void HostPlan::writeOne(const Node &n, const QString &relDir, const Out &out) {
+    const TransferItem &x = *n.item;
+    const QString rel = under(relDir, n.host);
+    if (!x.isDir) {
+        if (!writeFile(n, relDir, out)) return;
+        if (!n.sidecar.isEmpty()) writeSidecar(n, relDir, out);
+        const QString absDir = relDir.isEmpty() ? m_dir : m_dir + "/" + relDir;
+        m_policy.afterFile(x, absDir, relDir, n.host, m_used[relDir], out.topLevel, out.errors);
         return;
     }
-    const QByteArray data = policy.content(x);
+    const QString abs = absolute(relDir, n.host);
+    if (!QDir().mkpath(abs)) {
+        out.errors->append(QString("%1: cannot create folder %2").arg(m_policy.errorLabel(x), abs));
+        return;
+    }
+    out.json->append(described(x, rel, m_policy));
+    if (out.topLevel) out.topLevel->append(rel);
+    for (const Node &k : n.kids) writeOne(k, rel, {nullptr, out.json, out.errors});
+}
+
+bool HostPlan::writeFile(const Node &n, const QString &relDir, const Out &out) const {
+    const TransferItem &x = *n.item;
+    const QString abs = absolute(relDir, n.host), rel = under(relDir, n.host);
+    const QByteArray data = m_policy.content(x);
     clearBrokenLink(abs);
     QFile f(abs);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(data) != data.size()) {
-        errors->append(QString("%1: %2").arg(label, f.errorString()));
-        return;
+        out.errors->append(QString("%1: %2").arg(m_policy.errorLabel(x), f.errorString()));
+        return false;
     }
     f.close();
     if (x.when.isValid()) {                       // the file's date, as the disc records it
         QFile t(abs);
         if (t.open(QIODevice::Append)) t.setFileTime(x.when, QFileDevice::FileModificationTime);
     }
+    QJsonObject j = described(x, rel, m_policy);
     j["size"] = double(data.size());
-    items->append(j);
-    if (topLevel) topLevel->append(rel);
-    policy.afterFile(x, absDir, relDir, host, used, topLevel, errors);
+    out.json->append(j);
+    if (out.topLevel) out.topLevel->append(rel);
+    return true;
+}
+
+void HostPlan::writeSidecar(const Node &n, const QString &relDir, const Out &out) const {
+    const QString abs = absolute(relDir, n.sidecar);
+    clearBrokenLink(abs);
+    QFile f(abs);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(m_policy.sidecar(*n.item)) < 0)
+        out.errors->append(QString("%1: %2").arg(n.sidecar, f.errorString()));
+    else if (out.topLevel)
+        out.topLevel->append(under(relDir, n.sidecar));
 }
 
 void writeHost(const QVector<TransferItem> &items, const QString &hostDir, const HostPolicy &policy,
                QStringList *topLevel, QJsonArray *jsonItems, QStringList *errors) {
-    QDir().mkpath(hostDir);
-    QVector<QString> planned;
-    const bool havePlan = policy.planNames(items, hostDir, &planned) && planned.size() == items.size();
-    std::map<QString, UsedNames> used;            // per folder: "" is the host folder itself
-    QSet<QString> folders;
-    for (int i = 0; i < items.size(); ++i) {
-        const TransferItem &x = items[i];
-        const QString folder = policy.topFolder(x);
-        QString absDir = hostDir;
-        if (!folder.isEmpty()) {
-            absDir = hostDir + "/" + folder;
-            if (!folders.contains(folder)) {
-                folders.insert(folder);
-                if (!QDir().mkpath(absDir)) { errors->append("cannot create folder " + folder); continue; }
-                QJsonObject d;
-                d["path"] = folder;
-                d["type"] = "directory";
-                d["name"] = folder;
-                jsonItems->append(d);
-                if (topLevel) topLevel->append(folder);
-            }
-        }
-        writeOne(x, absDir, folder, used[folder], havePlan ? &planned[i] : nullptr, policy, folder.isEmpty() ? topLevel : nullptr,
-                 jsonItems, errors);
-    }
+    QDir().mkpath(hostDir);                       // planNames may try it
+    HostPlan(items, hostDir, policy).write(topLevel, jsonItems, errors);
 }
 
 QByteArray makeJson(const QJsonArray &items, const QString &hostDir, const QString &imageName, const QString &filesystem,

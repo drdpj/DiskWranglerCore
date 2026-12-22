@@ -188,9 +188,10 @@ public:
     // The files as transfer items (Volume::read; names, hostName, dates and toRetroIn attributes as the volume gives
     // them). A folder is an item with its contents as kids, in the volume's order.
     bool exportItems(const QVector<Item> &items, QVector<TransferItem> *out, QString *err) const;
-    // Extract without the folder question: the files written into dir by the program's HostPolicy. false: they couldn't
-    // be read (err); otherwise the files that couldn't be written are in *errors, the rest are written, and *json gets
-    // the retro-files items (makeJson turns them into the document). Returns the number of items in *files.
+    // Extract without its questions (the folder, files to overwrite): the files written into dir by the program's
+    // HostPolicy, over any of the same names. false: they couldn't be read (err); otherwise the files that couldn't be
+    // written are in *errors, the rest are written, and *json gets the retro-files items (makeJson turns them into the
+    // document). Returns the number of items in *files.
     bool extractTo(const QVector<Item> &items, const QString &dir, int *files, QStringList *errors, QJsonArray *json, QString *err);
     // Properties without the dialog: the changes in one transaction (all or none). Every mount writable, else
     // "read-only: <reason>".
@@ -307,6 +308,12 @@ public slots:
     // there. false: something else is selected, and nothing was done. extractSelected calls it first, and so does a
     // program's own. dates: the file gets the date the disc has for it.
     bool extractOneDeleted(bool dates = true);
+    // Before Extract writes plan: if it would overwrite files, says which and asks (overwriteQuestion). false: No, and
+    // nothing may be written. Yes under autoAnswer, or when nothing is overwritten. For a program's own Extract too
+    // (core v1.15.0).
+    bool confirmOverwrite(const dw::xfer::HostPlan &plan);
+    // "HELLO already exists in that folder. Overwrite it?", or how many, the first ten of them, and the same question.
+    static QString overwriteQuestion(const QStringList &files);
 
     // New window: createWindow().
     virtual void newWindow() { createWindow(); }

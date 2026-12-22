@@ -1490,6 +1490,75 @@ static void extractDeletedTests(MapWindow *w, const QVector<QTreeWidgetItem *> &
     CHECK(pane->selectedItems().size() < 2 || !extract->isEnabled(), "two deleted files chosen: Extract greyed");
 }
 
+// Extract never overwrites a file without asking (deliberate change 26, core v1.15.0): the program's own names,
+// sidecars too.
+class SidecarWindow : public MapWindow {
+public:
+    using MapWindow::MapWindow;
+protected:
+    struct Policy : dw::xfer::HostPolicy {
+        QString hostName(const dw::TransferItem &it) const override { return it.name.toLower(); }
+        QString sidecarName(const dw::TransferItem &, const QString &host) const override { return host + ".inf"; }
+        QByteArray sidecar(const dw::TransferItem &) const override { return "sidecar"; }
+    };
+    std::shared_ptr<dw::xfer::HostPolicy> hostPolicy(const QVector<dw::TransferItem> &) const override {
+        return std::make_shared<Policy>();
+    }
+};
+
+static QByteArray bytesOf(const QString &path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("<missing>");
+}
+
+static void overwriteTests() {
+    using namespace dw;
+    CHECKQ(ui::DiscWindow::overwriteQuestion({"A", "A.inf", "Drive 2/A"}) ==
+               "3 files already exist in that folder: A, A.inf, Drive 2/A. Overwrite them?",
+           "several files: how many, and which");
+    QStringList many;
+    for (int i = 1; i <= 12; ++i) many << QString("F%1").arg(i);
+    CHECKQ(ui::DiscWindow::overwriteQuestion(many) == 
+               "12 files already exist in that folder: F1, F2, F3, F4, F5, F6, F7, F8, F9, F10 and 2 more. "
+               "Overwrite them?",
+           "many: the first ten");
+    FatDocument doc;
+    SidecarWindow w(&doc);
+    QString err;
+    fs::Volume *v = doc.disc().volume(0);
+    CHECKQ(doc.disc().transact([&](QString *e) {
+              return v->write(fs::Path(), "ONE.TXT", "one", {}, QDateTime(), false, e) &&
+                     v->write(fs::Path(), "TWO.TXT", "two", {}, QDateTime(), false, e);
+          }, &err), "two files written: " + err);
+    w.refresh();
+    ui::VolumePane *pane = w.pane();
+    pane->findRow(0, fs::Path({"ONE.TXT"}))->setSelected(true);
+    pane->findRow(0, fs::Path({"TWO.TXT"}))->setSelected(true);
+    w.updateUi();
+    QTemporaryDir td;
+    BoxAnswerer box;
+    const auto extract = [&](const QString &answer) {
+        box.seen.clear();
+        box.answers = QStringList(answer);
+        chooseFolder(td.path());
+        w.action(ui::DiscWindow::Act::Extract)->trigger();
+        return box.seen.value(0);
+    };
+    const QString one = td.path() + "/one.txt", twoInf = td.path() + "/two.txt.inf";
+    CHECKQ(extract("No").isEmpty() && bytesOf(one) == "one" && bytesOf(twoInf) == "sidecar",
+           "nothing there: not asked, written");
+    for (const char *n : {"one.txt", "one.txt.inf", "two.txt"}) QFile::remove(td.path() + "/" + n);
+    { QFile f(twoInf); CHECK(f.open(QIODevice::WriteOnly) && f.write("mine") == 4, "a sidecar's name there"); }
+    const int said = w.shown.size();
+    QString asked = extract("No");
+    CHECKQ(asked == "Extract|two.txt.inf already exists in that folder. Overwrite it?||No,Yes", "asked: " + asked);
+    CHECKQ(bytesOf(twoInf) == "mine" && QDir(td.path()).entryList(QDir::Files).size() == 1 && w.shown.size() == said,
+           "No: that file as it was, none of the others written, nothing said");
+    asked = extract("Yes");
+    CHECKQ(!asked.isEmpty() && bytesOf(twoInf) == "sidecar" && bytesOf(one) == "one" &&
+               w.shown.last() == "Extracted 2 files to " + td.path(), "Yes: all of them written: " + w.shown.last());
+}
+
 // Undelete (core v1.8.0): View > Show deleted files, Undelete, the map's Undelete button, the dialog; and the outline of
 // the sector shown on the map.
 static void undeleteTests() {
@@ -1955,6 +2024,7 @@ int main(int argc, char **argv) {
     discMapTests();
     printf("== undelete (core v1.8.0)\n");
     undeleteTests();
+    overwriteTests();
     startupTests();
 
     printf(failures ? "%d FAILURES\n" : "all ok\n", failures);
