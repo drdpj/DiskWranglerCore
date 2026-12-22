@@ -173,7 +173,23 @@ public:
 
 private:
     // Each returns false when the run must stop (a failure under Stop, or Cancel); true to go on.
-    bool importOne(const TransferItem &it, const QString &from, const fs::Path &dir, const QString &prefix, ImportResult *r);
+    bool importOne(const TransferItem &item, const QString &from, const fs::Path &dir, const QString &prefix,
+                   ImportResult *r);
+    bool importWithoutDirs(const TransferItem &folder, const QString &from, const fs::Path &dir, const QString &prefix,
+                           ImportResult *r);
+    bool importPlaced(const TransferItem &it, const QString &from, const fs::Path &dir, ImportResult *r);
+    struct Place {                       // where an item goes
+        fs::Path dir, target;            // its directory; itself
+        QString name, shown, warning;    // shown: the target as messages name it; warning: what placing it had to say
+        bool there = false;              // something of that name is there: old
+        fs::Entry old;
+    };
+    bool importDir(const TransferItem &it, const QString &from, const Place &at, ImportResult *r);
+    bool importFile(const TransferItem &it, const QString &from, const Place &at, ImportResult *r);
+    bool mayReplace(const TransferItem &it, const QString &from, const Place &at, ImportResult *r, bool *goOn);
+    bool writeFile(const TransferItem &it, const Place &at, QString *e) const;
+    fs::AttrValues attrsFor(const TransferItem &it, const Place &at) const;
+    void log(ImportResult *r, const QString &op, const QString &path, const QString &from, const QString &note) const;
     bool ensureDir(const fs::Path &dir, ImportResult *r, ImportError *e);
     bool fail(ImportResult *r, ImportError::Kind kind, const QString &msg, const QString &path, const QString &from,
               const QString &why = QString(), ImportError::Cause cause = ImportError::Other, const QString &name = QString());

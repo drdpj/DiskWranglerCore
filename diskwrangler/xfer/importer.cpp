@@ -163,148 +163,188 @@ bool Importer::import(const QVector<TransferItem> &items, const QStringList &fro
     return !m_abandon;
 }
 
-bool Importer::importOne(const TransferItem &itIn, const QString &from, const fs::Path &dir, const QString &prefix, ImportResult *r) {
-    const bool isDir = itIn.isDir;
-    // a folder (or CP/M user area) arriving where there are no directories: its files go in the target directory,
-    // or where the directory hook says
-    if (isDir && !m_v->caps().dirs) {
-        DirChoice ch;
-        if (m_dirHook) ch = m_dirHook(itIn, dir);
-        fs::Path into = dir;
-        QString pre = prefix;
-        switch (ch.action) {
-        case DirChoice::Cancel:
-            r->cancelled = true;
-            return false;
-        case DirChoice::Skip: {
-            Change c; c.op = "skip"; c.vol = m_label; c.path = m_v->displayPath(dir); c.from = from; c.note = "folder";
-            r->changes << c;
-            return true;
-        }
-        case DirChoice::Into:
-            into = ch.dir;
-            pre = ch.prefix;
-            break;
-        case DirChoice::Flatten: {
-            const QString id = m_v->fsId();
-            const QString fsName = id == "cpm" ? QString("CP/M") : id == "torch" ? QString("Torch CP/N") : id.toUpper();
-            r->warnings << QString("%1 has no directories: the files of '%2' were put in %3").arg(fsName, itIn.name, m_v->displayPath(dir));
-            if (!itIn.kids.isEmpty()) ++r->flattened;
-            break;
-        }
-        }
-        for (const TransferItem &k : itIn.kids)
-            if (!importOne(k, from + "/" + k.name, into, pre, r)) return false;
-        return true;
-    }
-    TransferItem named;
-    const TransferItem *itp = &itIn;
-    if (!prefix.isEmpty() && !isDir) {                     // a file of a folder the directory hook put Into a prefix
-        named = itIn;
-        named.name = prefix + itIn.name;
-        itp = &named;
-    }
-    const TransferItem &it = *itp;
-    fs::Placement p = m_place ? m_place(it, dir) : m_v->placeIncoming(it, dir);
-    if (!p.warning.isEmpty()) r->warnings << (p.warning.startsWith(from + ": ") ? p.warning : QString("%1: %2").arg(from, p.warning));   // a name's own warning may already say which
-    {
-        ImportError e;
-        if (!ensureDir(p.dir, r, &e)) return fail(r, e.kind, e.message, e.path, from, e.why, e.cause, e.name);
-    }
-    QString name = p.name;
-    const NodeKind kind = isDir ? NodeKind::Dir : NodeKind::File;
-    if (m_o.renameRepeats && m_made.contains(madeKey(p.dir, name))) {
-        const QString u = uniqueName(p.dir, name, kind);
-        r->renamed.append({name, u});
-        r->warnings << QString("%1: the name %2 was already made in this run: called %3 instead").arg(from, name, u);
-        name = u;
-    }
-    const fs::Path target = p.dir.child(name);
-    const QString shown = m_v->displayPath(target);
-    fs::Entry ex;
-    const bool there = exists(target, &ex);
-
-    if (isDir) {
-        if (there && !ex.isDir())
-            return fail(r, ImportError::Failed, QString("a file called %1 is in the way").arg(shown), shown, from, QString(), ImportError::FileInTheWay, name);
-        if (!there) {
-            QString why;
-            if (!guarded([&](QString *x) { return m_v->mkdir(p.dir, name, x); }, &why))
-                return fail(r, ImportError::Failed, QString("%1: %2").arg(shown, why), shown, from, why, ImportError::MakeDir, name);
-            ++r->dirs;
-            Change c; c.op = "mkdir"; c.vol = m_label; c.path = shown; c.from = from; c.note = p.warning;
-            r->changes << c;
-        }
-        m_made.insert(madeKey(p.dir, name));
-        for (const TransferItem &k : it.kids)
-            if (!importOne(k, from + "/" + k.name, target, QString(), r)) return false;
-        return true;
-    }
-
-    bool replace = false;
-    if (there) {
-        if (ex.isDir())
-            return fail(r, ImportError::Failed, QString("a directory called %1 is in the way").arg(shown), shown, from, QString(), ImportError::DirInTheWay, name);
-        bool skip = false, unlock = false;
-        if (m_conflict) {                                  // the window's question; "all" answers are remembered
-            Conflict a = m_all == 1 ? Conflict::Replace : m_all == 2 ? Conflict::Skip : m_conflict(target, ex, it);
-            if (a == Conflict::ReplaceAll) { m_all = 1; a = Conflict::Replace; }
-            if (a == Conflict::SkipAll) { m_all = 2; a = Conflict::Skip; }
-            if (a == Conflict::Cancel) { r->cancelled = true; return false; }
-            skip = a == Conflict::Skip;
-            unlock = true;                                 // a Replace answer replaces a locked file too
-        } else {                                           // the command line's options
-            if (!m_o.skip && !m_o.replace) return fail(r, ImportError::Conflict, QString("%1 exists: use --replace or --skip").arg(shown), shown, from);
-            skip = m_o.skip;
-            unlock = m_o.force;
-        }
-        if (skip) {
-            ++r->skipped;
-            Change c; c.op = "skip"; c.vol = m_label; c.path = shown; c.from = from; c.note = "exists";
-            r->changes << c;
-            return true;
-        }
-        const QVector<fs::AttrSpec> specs = m_v->fileAttrs();
-        for (const fs::AttrSpec &s : specs)
-            if (s.type == fs::AttrSpec::Bool && (s.key == "locked" || s.key == "readonly") && ex.attrs.value(s.key).toBool() && !unlock)
-                return fail(r, ImportError::Locked, QString("%1 is %2: use --force to replace it").arg(shown, s.key == "locked" ? "locked" : "read-only"), shown, from);
-        replace = true;
-    }
-    // the file's changes: unlock what it replaces, then write it (through the caller's guard, if any, so that a failure
-    // leaves nothing of it)
-    QString why;
-    const std::function<bool(QString *)> change = [&](QString *e) {
-        if (replace && m_o.unlockBeforeReplace) {
-            const auto specs = m_v->fileAttrs();
-            for (const fs::AttrSpec &s : specs) {
-                if (s.type != fs::AttrSpec::Bool || (s.key != "locked" && s.key != "readonly") || !ex.attrs.value(s.key).toBool()) continue;
-                if (!m_v->setAttrs(target, {{s.key, false}}, e)) return false;
-            }
-        }
-        fs::AttrValues attrs;
-        if (m_attrs) attrs = m_attrs(it, replace ? &ex : nullptr);
-        else {
-            attrs = m_v->fromRetro(it.attrs, NodeKind::File);
-            // a plain file over a file keeps the old file's attributes. Plain: the item carries no attributes, or none
-            // this volume takes (a DFS volume's fromRetro always gives "locked", so the first test is what catches a
-            // host file there)
-            if ((it.attrs.isEmpty() || attrs.isEmpty()) && replace) {
-                attrs = ex.attrs;
-                const auto specs = m_v->fileAttrs();
-                for (const fs::AttrSpec &s : specs)
-                    if (s.key == "locked" || s.key == "readonly") attrs.remove(s.key);     // (cleared above when forced)
-            }
-        }
-        const QDateTime when = it.when.isValid() ? it.when : dw::now();
-        return m_v->write(p.dir, name, it.data, attrs, when, replace, e);
-    };
-    const bool done = guarded(change, &why);
-    if (!done) return fail(r, ImportError::Failed, QString("%1: %2").arg(shown, why), shown, from, why, ImportError::Write, name);
-    m_made.insert(madeKey(p.dir, name));
-    if (replace) ++r->replaced; else ++r->added;
-    Change c; c.op = replace ? "replace" : "add"; c.vol = m_label; c.path = shown; c.from = from; c.note = p.warning;
+void Importer::log(ImportResult *r, const QString &op, const QString &path, const QString &from,
+                   const QString &note) const {
+    Change c;
+    c.op = op;
+    c.vol = m_label;
+    c.path = path;
+    c.from = from;
+    c.note = note;
     r->changes << c;
+}
+
+bool Importer::importOne(const TransferItem &item, const QString &from, const fs::Path &dir, const QString &prefix,
+                         ImportResult *r) {
+    if (item.isDir && !m_v->caps().dirs) return importWithoutDirs(item, from, dir, prefix, r);
+    if (item.isDir || prefix.isEmpty()) return importPlaced(item, from, dir, r);
+    TransferItem named = item;                             // a file of a folder the directory hook put Into a prefix
+    named.name = prefix + item.name;
+    return importPlaced(named, from, dir, r);
+}
+
+// A folder (or CP/M user area) arriving where there are no directories: its files go in the target directory, or where
+// the directory hook says.
+bool Importer::importWithoutDirs(const TransferItem &folder, const QString &from, const fs::Path &dir,
+                                 const QString &prefix, ImportResult *r) {
+    DirChoice ch;
+    if (m_dirHook) ch = m_dirHook(folder, dir);
+    fs::Path into = dir;
+    QString pre = prefix;
+    switch (ch.action) {
+    case DirChoice::Cancel:
+        r->cancelled = true;
+        return false;
+    case DirChoice::Skip:
+        log(r, "skip", m_v->displayPath(dir), from, "folder");
+        return true;
+    case DirChoice::Into:
+        into = ch.dir;
+        pre = ch.prefix;
+        break;
+    case DirChoice::Flatten: {
+        const QString id = m_v->fsId();
+        const QString fsName = id == "cpm" ? QString("CP/M") : id == "torch" ? QString("Torch CP/N") : id.toUpper();
+        r->warnings << QString("%1 has no directories: the files of '%2' were put in %3")
+                           .arg(fsName, folder.name, m_v->displayPath(dir));
+        if (!folder.kids.isEmpty()) ++r->flattened;
+        break;
+    }
+    }
+    for (const TransferItem &k : folder.kids)
+        if (!importOne(k, from + "/" + k.name, into, pre, r)) return false;
     return true;
+}
+
+// Finds the item's place on the volume (its directory made, its name unique in this run) and puts it there.
+bool Importer::importPlaced(const TransferItem &it, const QString &from, const fs::Path &dir, ImportResult *r) {
+    const fs::Placement p = m_place ? m_place(it, dir) : m_v->placeIncoming(it, dir);
+    if (!p.warning.isEmpty())                              // a name's own warning may already say which
+        r->warnings << (p.warning.startsWith(from + ": ") ? p.warning : QString("%1: %2").arg(from, p.warning));
+    ImportError e;
+    if (!ensureDir(p.dir, r, &e)) return fail(r, e.kind, e.message, e.path, from, e.why, e.cause, e.name);
+    Place at;
+    at.dir = p.dir;
+    at.name = p.name;
+    at.warning = p.warning;
+    if (m_o.renameRepeats && m_made.contains(madeKey(p.dir, p.name))) {
+        at.name = uniqueName(p.dir, p.name, it.isDir ? NodeKind::Dir : NodeKind::File);
+        r->renamed.append({p.name, at.name});
+        r->warnings << QString("%1: the name %2 was already made in this run: called %3 instead")
+                           .arg(from, p.name, at.name);
+    }
+    at.target = at.dir.child(at.name);
+    at.shown = m_v->displayPath(at.target);
+    at.there = exists(at.target, &at.old);
+    return it.isDir ? importDir(it, from, at, r) : importFile(it, from, at, r);
+}
+
+bool Importer::importDir(const TransferItem &it, const QString &from, const Place &at, ImportResult *r) {
+    if (at.there && !at.old.isDir())
+        return fail(r, ImportError::Failed, QString("a file called %1 is in the way").arg(at.shown), at.shown, from,
+                    QString(), ImportError::FileInTheWay, at.name);
+    if (!at.there) {
+        QString why;
+        if (!guarded([&](QString *x) { return m_v->mkdir(at.dir, at.name, x); }, &why))
+            return fail(r, ImportError::Failed, QString("%1: %2").arg(at.shown, why), at.shown, from, why,
+                        ImportError::MakeDir, at.name);
+        ++r->dirs;
+        log(r, "mkdir", at.shown, from, at.warning);
+    }
+    m_made.insert(madeKey(at.dir, at.name));
+    for (const TransferItem &k : it.kids)
+        if (!importOne(k, from + "/" + k.name, at.target, QString(), r)) return false;
+    return true;
+}
+
+bool Importer::importFile(const TransferItem &it, const QString &from, const Place &at, ImportResult *r) {
+    bool goOn = true;
+    if (at.there && !mayReplace(it, from, at, r, &goOn)) return goOn;
+    // the file's changes go through the caller's guard, if any, so that a failure leaves nothing of it
+    QString why;
+    if (!guarded([&](QString *e) { return writeFile(it, at, e); }, &why))
+        return fail(r, ImportError::Failed, QString("%1: %2").arg(at.shown, why), at.shown, from, why,
+                    ImportError::Write, at.name);
+    m_made.insert(madeKey(at.dir, at.name));
+    if (at.there) ++r->replaced; else ++r->added;
+    log(r, at.there ? "replace" : "add", at.shown, from, at.warning);
+    return true;
+}
+
+static bool isLock(const fs::AttrSpec &s) {
+    return s.type == fs::AttrSpec::Bool && (s.key == "locked" || s.key == "readonly");
+}
+
+// Something of the file's name is there: may it be replaced? Asks the conflict callback, or goes by the options. false:
+// the file is left out, and *goOn is what importFile returns.
+bool Importer::mayReplace(const TransferItem &it, const QString &from, const Place &at, ImportResult *r, bool *goOn) {
+    if (at.old.isDir()) {
+        const QString msg = QString("a directory called %1 is in the way").arg(at.shown);
+        *goOn = fail(r, ImportError::Failed, msg, at.shown, from, QString(), ImportError::DirInTheWay, at.name);
+        return false;
+    }
+    bool skip = false, unlock = false;
+    if (m_conflict) {                                      // the window's question; "all" answers are remembered
+        Conflict a = m_all == 1 ? Conflict::Replace : m_all == 2 ? Conflict::Skip : m_conflict(at.target, at.old, it);
+        if (a == Conflict::ReplaceAll) { m_all = 1; a = Conflict::Replace; }
+        if (a == Conflict::SkipAll) { m_all = 2; a = Conflict::Skip; }
+        if (a == Conflict::Cancel) {
+            r->cancelled = true;
+            *goOn = false;
+            return false;
+        }
+        skip = a == Conflict::Skip;
+        unlock = true;                                     // a Replace answer replaces a locked file too
+    } else {                                               // the command line's options
+        if (!m_o.skip && !m_o.replace) {
+            const QString msg = QString("%1 exists: use --replace or --skip").arg(at.shown);
+            *goOn = fail(r, ImportError::Conflict, msg, at.shown, from);
+            return false;
+        }
+        skip = m_o.skip;
+        unlock = m_o.force;
+    }
+    if (skip) {
+        ++r->skipped;
+        log(r, "skip", at.shown, from, "exists");
+        *goOn = true;
+        return false;
+    }
+    const QVector<fs::AttrSpec> specs = m_v->fileAttrs();
+    for (const fs::AttrSpec &s : specs)
+        if (isLock(s) && at.old.attrs.value(s.key).toBool() && !unlock) {
+            const QString msg = QString("%1 is %2: use --force to replace it")
+                                    .arg(at.shown, s.key == "locked" ? "locked" : "read-only");
+            *goOn = fail(r, ImportError::Locked, msg, at.shown, from);
+            return false;
+        }
+    return true;
+}
+
+// Unlocks the file it replaces, if any, then writes it.
+bool Importer::writeFile(const TransferItem &it, const Place &at, QString *e) const {
+    if (at.there && m_o.unlockBeforeReplace) {
+        const auto specs = m_v->fileAttrs();
+        for (const fs::AttrSpec &s : specs)
+            if (isLock(s) && at.old.attrs.value(s.key).toBool() && !m_v->setAttrs(at.target, {{s.key, false}}, e))
+                return false;
+    }
+    const QDateTime when = it.when.isValid() ? it.when : dw::now();
+    return m_v->write(at.dir, at.name, it.data, attrsFor(it, at), when, at.there, e);
+}
+
+fs::AttrValues Importer::attrsFor(const TransferItem &it, const Place &at) const {
+    if (m_attrs) return m_attrs(it, at.there ? &at.old : nullptr);
+    fs::AttrValues attrs = m_v->fromRetro(it.attrs, NodeKind::File);
+    // a plain file over a file keeps the old file's attributes. Plain: the item carries no attributes, or none this
+    // volume takes (a DFS volume's fromRetro always gives "locked", so the first test is what catches a host file
+    // there)
+    if (!at.there || !(it.attrs.isEmpty() || attrs.isEmpty())) return attrs;
+    attrs = at.old.attrs;
+    const auto specs = m_v->fileAttrs();
+    for (const fs::AttrSpec &s : specs)
+        if (s.key == "locked" || s.key == "readonly") attrs.remove(s.key);     // (cleared above when forced)
+    return attrs;
 }
 
 } // namespace xfer
