@@ -48,7 +48,7 @@ writes itself.
 Add it to a program as a git submodule named `core`, pinned to a version tag:
 
     git submodule add https://github.com/drdpj/DiskWranglerCore.git core
-    git -C core checkout v1.13.1
+    git -C core checkout v1.13.2
     git add core .gitmodules
 
 Clone such a program with `git clone --recurse-submodules`, or run `git submodule update --init` in a clone you
@@ -91,7 +91,7 @@ to write a `Backend`. The CI scripts find the `*dw.pro`, build it and ship it wi
 | `diskwrangler/fs/` | `Volume`, `Path`, `Entry`, `AttrSpec`, `NameRules` (`volume.h`), `Disc` with its mounts, transactions and checked save (`disc.h`), detection by tiers: `Probe`, `Candidate`, `decide` (`detection.h`), the new-disc presets registry (`presets.h`) (QtCore only) |
 | `diskwrangler/tape/` | tape images: `TapeFile` (UEF, gzip or not, TZX / CDT, TAP; its chunks kept exactly, changes staged, the checked save), `pieces()` (the chunks read as tones, gaps and data with their codings, `chunkOf` for where a byte came from), and the encoders that make chunks (`records.h`) (QtCore only) |
 | `diskwrangler/fs/dfs/`, `fs/fat/` | the optional modules: Acorn DFS (Watford 62-file catalogues, `.inf` lines, addresses, directory letters copied to ADFS, Acorn Z80 CP/M's catalogue) and FAT12/16, each with its probe and its `Volume` adapter (QtCore only) |
-| `diskwrangler/cli/` | the command-line layer: `Backend`, `OpenedImage` and `runCli` (`cli.h`), the argument and script parser, the JSON output and exit codes, and the commands (QtCore only) |
+| `diskwrangler/cli/` | the command-line layer: `Backend`, `OpenedImage` and `runCli` (`cli.h`), the argument and script parser, the JSON output and exit codes, `cli.cpp` (the command table, help, `script`, `runCli`) and the commands by what they work on: `commands_read.cpp` (info, check, ls), `commands_files.cpp` (get, put, rm, mkdir, mv, attr, undelete), `commands_disc.cpp` (new, convert, copy, title, boot, map, wipe), with what they share in `context.cpp` (`context.h` is private) (QtCore only) |
 | `diskwrangler/app/handoff.h`, `ui/handoffdialog.h` | opening an image another program of the family owns: finding and starting it, the messages, and the question when two readings are equally likely |
 | `ci/` | the build, licence-collecting, `.deb`, Windows installer and complete-source-archive scripts the programs' workflows run as `core/ci/...`; they also build and ship each program's console program (`AppRun.in` is the AppImage's start script for it) and its manual page (`check-manpage.sh` checks the page against the program); and the code checks (`lint.sh`: compiler warnings, clazy, functions over 100 lines), run here and in the programs' workflows |
 | `tools/` | stand-alone scripts for people using the programs: `fix_imd_header.py` (see Tools below) |
