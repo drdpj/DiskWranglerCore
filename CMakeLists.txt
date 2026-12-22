@@ -94,10 +94,12 @@ target_link_libraries(diskwrangler-xfer PUBLIC DiskWrangler::Fs)
 add_library(diskwrangler-cli STATIC
     diskwrangler/cli/args.cpp
     diskwrangler/cli/commands.cpp
+    diskwrangler/cli/context.cpp
     diskwrangler/cli/output.cpp
     diskwrangler/app/appinfo.h
     diskwrangler/cli/args.h
     diskwrangler/cli/cli.h
+    diskwrangler/cli/context.h
     diskwrangler/cli/output.h)
 add_library(DiskWrangler::Cli ALIAS diskwrangler-cli)
 target_link_libraries(diskwrangler-cli PUBLIC DiskWrangler::Xfer)
