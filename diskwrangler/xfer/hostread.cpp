@@ -77,7 +77,7 @@ QVector<TransferItem> readHost(const QStringList &paths, const HostReadOptions &
         const QFileInfo fi(p);
         if (!fi.exists()) {                                // (a link to nothing included)
             QFile f(p);
-            f.open(QIODevice::ReadOnly);                   // for the system's own words
+            (void)f.open(QIODevice::ReadOnly);             // fails: for the system's own words
             r.error(HostReadError::NotFound, p, f.errorString(), true);
             continue;
         }

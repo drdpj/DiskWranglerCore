@@ -3,6 +3,8 @@
 // raw file and of ImageDisk / DSK files; indexOfId; the stored-bytes view and Linear (side orders, slices, staged
 // ranges); and the checked save: temporary file, read-back, verify veto, .bak as a hard link, padding, permissions,
 // Save As between containers. QtCore only.
+#include "testfiles.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -23,7 +25,7 @@ static int failures = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("  FAIL: %s\n", qPrintable(QString(msg))); ++failures; } else printf("  ok: %s\n", qPrintable(QString(msg))); } while (0)
 
 static QByteArray slurp(const QString &p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("<missing>"); }
-static void spit(const QString &p, const QByteArray &d) { QFile f(p); f.open(QIODevice::WriteOnly); f.write(d); }
+static void spit(const QString &p, const QByteArray &d) { QFile f(p); openOrStop(f, QIODevice::WriteOnly); f.write(d); }
 static QByteArray pattern(int n, int seed) { QByteArray b(n, 0); for (int i = 0; i < n; ++i) b[i] = char((i * 7 + seed * 13 + i / 251) & 0xFF); return b; }
 static QStringList leftovers(const QString &dir) { return QDir(dir).entryList(QStringList() << "*.dwsave-*", QDir::Files | QDir::Hidden); }
 

@@ -4,6 +4,8 @@
 //  - an AppImage: the folder is the one holding the .AppImage file; creating the ini there copies the settings,
 //    switches to it at once, and is found again at the next start
 //  - $APPIMAGE naming a file that isn't there: treated as installed
+#include "testfiles.h"
+
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -45,11 +47,11 @@ int main(int argc, char **argv) {
         QTemporaryDir dir;
         CHECK(!AppSettings::installedHere(dir.path()), "a folder without the uninstaller is an unzipped copy");
         QFile exe(dir.path() + "/unins000.exe");
-        exe.open(QIODevice::WriteOnly);
+        openOrStop(exe, QIODevice::WriteOnly);
         exe.close();
         CHECK(!AppSettings::installedHere(dir.path()), "the uninstaller's .exe alone isn't enough");
         QFile dat(dir.path() + "/unins001.dat");
-        dat.open(QIODevice::WriteOnly);
+        openOrStop(dat, QIODevice::WriteOnly);
         dat.close();
         CHECK(AppSettings::installedHere(dir.path()), "with its log (unins001.dat) it was installed");
     }
@@ -66,7 +68,7 @@ int main(int argc, char **argv) {
         QTemporaryDir fresh;
         { AppSettings s; s.clear(); }                       // no settings at all (Qt fixes the config folder at first use)
         QFile img(fresh.path() + "/First.AppImage");
-        img.open(QIODevice::WriteOnly);
+        openOrStop(img, QIODevice::WriteOnly);
         img.close();
         qputenv("APPIMAGE", QFile::encodeName(img.fileName()));
         AppSettings::init();
@@ -84,7 +86,7 @@ int main(int argc, char **argv) {
     {
         QTemporaryDir ro;
         QFile img(ro.path() + "/Locked.AppImage");
-        img.open(QIODevice::WriteOnly);
+        openOrStop(img, QIODevice::WriteOnly);
         img.close();
         QFile::setPermissions(ro.path(), QFile::ReadOwner | QFile::ExeOwner);
         qputenv("APPIMAGE", QFile::encodeName(img.fileName()));

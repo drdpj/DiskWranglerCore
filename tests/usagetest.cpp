@@ -5,6 +5,8 @@
 // in a file of another volume, and the same volume not nested (two filesystems sharing a disc). After every wipe: only
 // free sectors and deleted entries changed, every file reads the same, the volume checks clean, and a second wipe
 // changes nothing. QtCore only.
+#include "testfiles.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QTemporaryDir>
@@ -21,7 +23,7 @@ using namespace dw;
 static int failures = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("  FAIL: %s\n", qPrintable(QString(msg))); ++failures; } else printf("  ok: %s\n", qPrintable(QString(msg))); } while (0)
 
-static void spit(const QString &p, const QByteArray &d) { QFile f(p); f.open(QIODevice::WriteOnly); f.write(d); }
+static void spit(const QString &p, const QByteArray &d) { QFile f(p); openOrStop(f, QIODevice::WriteOnly); f.write(d); }
 
 static QByteArray catalogue(quint32 sectors, const char *title) {
     QByteArray c(512, 0);

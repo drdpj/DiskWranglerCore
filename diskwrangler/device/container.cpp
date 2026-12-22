@@ -679,7 +679,8 @@ bool Container::writeChecked(const QString &path, Kind as, const RawLayout &l, b
     }
     if (m_rawFile && path == m_path) m_rawFile->close();   // Windows can't replace a file we hold open
     if (!save.replace(backup, err)) {
-        if (m_rawFile && path == m_path && !m_rawFile->isOpen()) m_rawFile->open(QIODevice::ReadOnly);
+        // (if it can't be opened again, reading it gives nothing, as for any file that has gone)
+        if (m_rawFile && path == m_path && !m_rawFile->isOpen()) (void)m_rawFile->open(QIODevice::ReadOnly);
         return false;
     }
     return reopenAs(path, as, l, fresh, err);

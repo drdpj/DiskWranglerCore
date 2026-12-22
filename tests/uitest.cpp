@@ -46,6 +46,7 @@
 #include <diskwrangler/ui/startup.h>
 #include <diskwrangler/xfer/mime.h>
 #include <diskwrangler/xfer/retrofiles.h>
+#include "testfiles.h"
 #include "memvolume.h"
 #include <diskwrangler/fs/fat/fatvolume.h>
 #include <diskwrangler/fs/usage.h>
@@ -311,12 +312,12 @@ static void openTests() {
     AppSettings().remove("otherApps/" + other.id);
     AppSettings().remove("handoff/quiet/" + other.id);
     const QString img = tmp.filePath("disc.img"), out = tmp.filePath("out.txt");
-    QFile(img).open(QIODevice::WriteOnly);
+    touch(img);
     // the other program: a script that writes what it was given; one under the name the lookup expects, one not
     auto script = [&](const QString &name) {
         const QString p = tmp.filePath(name);
         QFile s(p);
-        s.open(QIODevice::WriteOnly);
+        openOrStop(s, QIODevice::WriteOnly);
         s.write(QString("#!/bin/sh\nprintf '%s\\n' \"$1\" > '%1.part' && mv '%1.part' '%1'\n").arg(out).toUtf8());
         s.close();
         s.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
@@ -325,7 +326,7 @@ static void openTests() {
     const QString prog = script(other.id), wrong = script("fakewrangler");
     const QString notRunnable = tmp.filePath("sub/" + other.id);
     QDir(tmp.path()).mkdir("sub");
-    QFile(notRunnable).open(QIODevice::WriteOnly);
+    touch(notRunnable);
     auto waitOut = [&] {
         QElapsedTimer t;
         t.start();
@@ -1148,7 +1149,7 @@ static void sixcTests() {
     {
         QTemporaryDir tmp;
         const QString dir = tmp.path();
-        for (const char *n : {"a.img", "b.img", "c.img", "x.skip", "bad.img"}) { QFile f(dir + "/" + n); f.open(QIODevice::WriteOnly); f.write("x"); }
+        for (const char *n : {"a.img", "b.img", "c.img", "x.skip", "bad.img"}) { QFile f(dir + "/" + n); openOrStop(f, QIODevice::WriteOnly); f.write("x"); }
         QDir().mkpath(dir + "/folder");
         memvol::MemDocument doc(1);
         doc.closed = true;
@@ -1837,11 +1838,11 @@ int main(int argc, char **argv) {
         QTemporaryDir tmp;
         const QString prog = tmp.filePath("fakewrangler"), out = tmp.filePath("out.txt"), img = tmp.filePath("disc.img");
         QFile s(prog);
-        s.open(QIODevice::WriteOnly);
+        openOrStop(s, QIODevice::WriteOnly);
         s.write(QString("#!/bin/sh\nprintf '%s\\n%s\\n' \"$1\" \"$DISKWRANGLER_HANDOFF\" > '%1.part' && mv '%1.part' '%1'\n").arg(out).toUtf8());
         s.close();
         s.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        QFile(img).open(QIODevice::WriteOnly);
+        touch(img);
         const dw::fs::OtherApp other{"no-such-wrangler-xyz", "No Such Wrangler", "No Such Wrangler", "https://example.org"};
         QString why;
         CHECK(dw::app::findOtherApp(other).isEmpty() && !dw::app::startOtherApp(other, img, &why) && why.contains("not found"),

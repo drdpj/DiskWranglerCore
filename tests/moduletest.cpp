@@ -4,6 +4,8 @@
 // (single and double-sided, both side orders, Acorn Z80 CP/M's catalogue handed to CP/M Disk Wrangler), .inf files,
 // addresses and directory letters. FAT: the adapter (directories, attributes, label), a failed transaction, the probe.
 // QtCore only.
+#include "testfiles.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QTemporaryDir>
@@ -23,7 +25,7 @@ using namespace dw;
 static int failures = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("  FAIL: %s\n", qPrintable(QString(msg))); ++failures; } else printf("  ok: %s\n", qPrintable(QString(msg))); } while (0)
 
-static void spit(const QString &p, const QByteArray &d) { QFile f(p); f.open(QIODevice::WriteOnly); f.write(d); }
+static void spit(const QString &p, const QByteArray &d) { QFile f(p); openOrStop(f, QIODevice::WriteOnly); f.write(d); }
 
 // An empty DFS catalogue for a side of `sectors` sectors
 static QByteArray catalogue(quint32 sectors, const char *title) {
@@ -570,7 +572,7 @@ int main(int argc, char **argv) {
         CHECK(fd.commit(device::Container::SaveOptions(), &err), "saved: " + err);
         {
             QFile f(path);
-            f.open(QIODevice::ReadOnly);
+            openOrStop(f, QIODevice::ReadOnly);
             const QByteArray b = f.readAll();
             CHECK(b.left(8) + b.mid(256, 4) == padded, "the saved file keeps the title's bytes");
             device::Container c2;

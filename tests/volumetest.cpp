@@ -3,6 +3,8 @@
 // raw file, as a Volume, in a Disc: transactions put the staging back and reload; validateAll vetoes a save, and
 // validateTouched only for the mounts a change touches; the default retro-files mapping and placement; and detection:
 // tiers, the probes' order, when to ask, when to hand the disc on. QtCore only.
+#include "testfiles.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QTemporaryDir>
@@ -150,7 +152,7 @@ int main(int argc, char **argv) {
 
     printf("a volume in a Disc: transactions\n");
     {
-        { QFile f(d + "/toy.img"); f.open(QIODevice::WriteOnly); f.write(QByteArray(64 * 1024, 0)); }
+        { QFile f(d + "/toy.img"); openOrStop(f, QIODevice::WriteOnly); f.write(QByteArray(64 * 1024, 0)); }
         device::Container c;
         CHECK(c.open(d + "/toy.img", &err), "open: " + err);
         auto toy = std::make_shared<Toy>(&c);
@@ -185,7 +187,7 @@ int main(int argc, char **argv) {
         o.verify = [&](device::Container &, QString *) { verifyRan = true; return true; };
         CHECK(!disc.commit(o, &err) && err.contains("NOTHING was written") && !verifyRan, "commit refused by the check");
         QFile f(d + "/toy.img");
-        f.open(QIODevice::ReadOnly);
+        openOrStop(f, QIODevice::ReadOnly);
         CHECK(f.readAll() == QByteArray(64 * 1024, 0), "the file is untouched");
         f.close();
         toy->corrupt = false;
@@ -238,7 +240,7 @@ int main(int argc, char **argv) {
         Entry e;
         e.attrs = {{"flag", true}, {"num", 0x1900u}};
         const QMap<QString, QJsonObject> m = toy.toRetro(e);
-        CHECK(m.size() == 1 && m.value("toy").value("flag").toBool() && m["toy"]["num"].toString() == "00001900", "toRetro by the specs");
+        CHECK(m.size() == 1 && m.value("toy").value("flag").toBool() && m.value("toy").value("num").toString() == "00001900", "toRetro by the specs");
         const AttrValues back = toy.fromRetro(m, NodeKind::File);
         CHECK(back.value("flag").toBool() && back.value("num").toUInt() == 0x1900, "fromRetro back");
         CHECK(toy.fromRetro({{"other", QJsonObject{{"flag", true}}}}, NodeKind::File).isEmpty(), "other families are ignored");

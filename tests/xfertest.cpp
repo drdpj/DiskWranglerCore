@@ -2,6 +2,8 @@
 // xfertest: the transfer layer without any program on top: host file names, writing items to a host folder with a
 // retro-files document, reading such a document back (and refusing unsafe ones), a program's HostPolicy
 // (folders, planned names, content transform, sidecar files), and the drag temporary folders. QtCore only.
+#include "testfiles.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -28,7 +30,7 @@ static int failures = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("  FAIL: %s\n", msg); ++failures; } else printf("  ok: %s\n", msg); } while (0)
 
 static QByteArray slurp(const QString &p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("<missing>"); }
-static void spit(const QString &p, const QByteArray &d) { QDir().mkpath(QFileInfo(p).absolutePath()); QFile f(p); f.open(QIODevice::WriteOnly); f.write(d); }
+static void spit(const QString &p, const QByteArray &d) { QDir().mkpath(QFileInfo(p).absolutePath()); QFile f(p); openOrStop(f, QIODevice::WriteOnly); f.write(d); }
 
 static TransferItem file(const QString &name, const QByteArray &data, const QString &fam = QString(), const QJsonObject &a = QJsonObject()) {
     TransferItem t;
@@ -200,7 +202,7 @@ int main(int argc, char **argv) {
     printf("== the host reader (step 5l: one reader for both windows and both console programs)\n");
     {
         const QString h = tmp.path() + "/host";
-        auto spit = [](const QString &p, const QByteArray &b) { QDir().mkpath(QFileInfo(p).absolutePath()); QFile f(p); f.open(QIODevice::WriteOnly); f.write(b); };
+        auto spit = [](const QString &p, const QByteArray &b) { QDir().mkpath(QFileInfo(p).absolutePath()); QFile f(p); openOrStop(f, QIODevice::WriteOnly); f.write(b); };
         spit(h + "/b.txt", "b"); spit(h + "/A.txt", "a"); spit(h + "/c/in.txt", "in"); spit(h + "/B/x.txt", "x");
         spit(h + "/a.inf", "inf");
         QString deep = h + "/D";
@@ -260,7 +262,7 @@ int main(int argc, char **argv) {
         // the size limit, checked before the file is read: a sparse file of 6 GB
         const QString big = h + "/big/huge.bin";
         QDir().mkpath(h + "/big");
-        { QFile f(big); f.open(QIODevice::WriteOnly); f.resize(qint64(6) * 1024 * 1024 * 1024); }
+        { QFile f(big); openOrStop(f, QIODevice::WriteOnly); f.resize(qint64(6) * 1024 * 1024 * 1024); }
         spit(h + "/big/small.bin", "s");
         o = HostReadOptions();
         o.sizeLimit = 16 * 1024 * 1024;

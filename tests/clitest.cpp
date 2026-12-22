@@ -5,6 +5,8 @@
 // line leaves the image byte-identical), conflicts (--replace, --skip), the clash suffix, rm/mkdir/mv, scripts, copy,
 // and SOURCE_DATE_EPOCH making two runs identical; and the text output (ls layout, info sections, read-only messages,
 // exit 4 for a disc with errors). QtCore only.
+#include "testfiles.h"
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -26,8 +28,8 @@ using namespace dw;
 static int failures = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("  FAIL: %s\n", qPrintable(QString(msg))); ++failures; } else printf("  ok: %s\n", qPrintable(QString(msg))); } while (0)
 
-static QByteArray slurp(const QString &p) { QFile f(p); f.open(QIODevice::ReadOnly); return f.readAll(); }
-static void spit(const QString &p, const QByteArray &d) { QFile f(p); f.open(QIODevice::WriteOnly); f.write(d); }
+static QByteArray slurp(const QString &p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }
+static void spit(const QString &p, const QByteArray &d) { QFile f(p); openOrStop(f, QIODevice::WriteOnly); f.write(d); }
 
 // ------------------------------------------------------------------------------------------------ the test backend
 
@@ -205,7 +207,8 @@ struct Run { int exit = -1; QByteArray out, err; QJsonObject json; };
 static QString g_self;
 static QString g_cwd;
 
-static QStringList g_prefix;             // a command that runs the program as someone else (see "read-only messages")
+static QStringList g_prefix;
+                                        // a command that runs the program as someone else (see "read-only messages")
 
 static Run dwcli(const QStringList &args, const QByteArray &in = QByteArray(), bool epoch = true) {
     QProcess p;
@@ -496,7 +499,8 @@ int main(int argc, char **argv) {
         CHECK(l.value(3) == "volume dos: DOS (fat)", "the volume: " + l.value(3));
         CHECK(l.value(4) == QString("  %1 used, %2 free, %3 bytes").arg(total - freeB).arg(freeB).arg(total), "its space: " + l.value(4));
 
-        for (const QString &mode : {"sdet", "sasm", "sfor"}) {
+        const QStringList sideModes{"sdet", "sasm", "sfor"};
+        for (const QString &mode : sideModes) {
             const QString m = d + "/s." + mode + ".img";
             QFile::copy(t, m);
             r = dwcli({"info", m});

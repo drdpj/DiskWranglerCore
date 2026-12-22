@@ -4,6 +4,8 @@
 // with its five answers, "all" answers remembered, Cancel keeping what was done, onError = Continue recording errors
 // and importing the rest), the directory hook's answers, attributes kept when a plain file replaces a file, and a
 // locked or read-only file replaced only with --force or a Replace answer. QtCore only.
+#include "testfiles.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonArray>
@@ -29,7 +31,7 @@ using xfer::OnError;
 static int failures = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("  FAIL: %s\n", qPrintable(QString(msg))); ++failures; } else printf("  ok: %s\n", qPrintable(QString(msg))); } while (0)
 
-static void spit(const QString &p, const QByteArray &d) { QFile f(p); f.open(QIODevice::WriteOnly); f.write(d); }
+static void spit(const QString &p, const QByteArray &d) { QFile f(p); openOrStop(f, QIODevice::WriteOnly); f.write(d); }
 
 // A fresh disc with one volume: a 400-sector DFS side, or a 720K PC FAT floppy.
 struct Fixture {
