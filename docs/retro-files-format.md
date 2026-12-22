@@ -245,6 +245,16 @@ That is a host-file convention, not part of this format: a tool that reads or wr
 suffix to and from `load` and `exec` (Acorn Disk Wrangler does both; a program's
 `HostPolicy::uniqueAt` keeps a clash's `_2` before the suffix, core v1.9.0).
 
+### `atom` - Acorn Atom DOS
+
+| Key | Meaning |
+| --- | --- |
+| `qualifier` | `"$"`: the file has a real `$` qualifier on an Atom disc. Only such a file has this family. |
+
+The Atom's default directory is a space, and a file in it is sent as `$.NAME`, the name every receiver expects for a
+default directory. A file with a real `$` qualifier is another file, but is sent under the same `name`; this key tells
+the two apart for a receiver that writes an Atom disc. Any other receiver ignores it. (Core v1.13.0.)
+
 ### `fat` - DOS FAT attributes (PC, Acorn DOS Plus)
 
 | Key | Meaning |

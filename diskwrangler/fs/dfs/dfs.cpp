@@ -143,8 +143,7 @@ bool atomCatalogue(const QByteArray &s0, const QByteArray &s1) {
     return false;
 }
 
-// The entries of one catalogue (sector 0/2 + sector 1/3). atom: as the Atom DOS keeps them - the space directory
-// shown as '$', 16-bit load and exec, the start sector's high bits in the low nibble of byte 6 and the length's in the
+// The entries of one catalogue (sector 0/2 + sector 1/3). atom: as the Atom DOS keeps them - 16-bit load and exec, the start sector's high bits in the low nibble of byte 6 and the length's in the
 // high nibble (its *INFO, &E1E3, and free-space routine, &E319).
 static QVector<File> parseEntries(const QByteArray &s0, const QByteArray &s1, bool atom = false) {
     QVector<File> out;
@@ -166,8 +165,6 @@ static QVector<File> parseEntries(const QByteArray &s0, const QByteArray &s1, bo
             f.exec &= 0xFFFFu;
             f.length = quint8(s1[i * 8 + 4]) | (quint32(quint8(s1[i * 8 + 5])) << 8) | (quint32(hi >> 4) << 16);
             f.start = (quint32(hi & 0x0F) << 8) | quint8(s1[i * 8 + 7]);
-            if (f.dir == ' ') f.dir = '$';
-            else if (f.dir == '$') f.atomDollar = true;
         }
         out.append(f);
     }
@@ -181,8 +178,7 @@ static void putEntries(QByteArray &s0, QByteArray &s1, const QVector<File> &file
         int o = (i + 1) * 8;
         QByteArray nm = f.name.toLatin1().left(MaxName);
         for (int k = 0; k < 7; ++k) s0[o + k] = k < nm.size() ? nm[k] : ' ';
-        const ushort dir = atom && f.dir == '$' && !f.atomDollar ? ushort(' ') : f.dir.unicode();
-        s0[o + 7] = char(dir | (f.locked ? 0x80 : 0));
+        s0[o + 7] = char(f.dir.unicode() | (f.locked ? 0x80 : 0));
         s1[o] = char(f.load & 0xFF); s1[o + 1] = char((f.load >> 8) & 0xFF);
         s1[o + 2] = char(f.exec & 0xFF); s1[o + 3] = char((f.exec >> 8) & 0xFF);
         s1[o + 4] = char(f.length & 0xFF); s1[o + 5] = char((f.length >> 8) & 0xFF);
@@ -407,6 +403,10 @@ int Disc::indexOf(QChar dir, const QString &name) const {
     return -1;
 }
 
+QString Disc::shownName(QChar dir, const QString &name) const {
+    return m_lay.atom && dir == ' ' ? name : QString(dir) + "." + name;
+}
+
 static quint32 capacity(const Disc &d, const Layout &lay) {
     quint32 c = d.sectors();
     if (lay.sectorsPerSide) c = qMin(c, lay.sectorsPerSide);
@@ -476,11 +476,11 @@ bool Disc::addInner(QChar dir, const QString &name, const QByteArray &data, quin
                     bool replace, QString *err) {
     QString why;
     if (!validName(name, &why)) { *err = QString("'%1': %2").arg(name, why); return false; }
-    if (!validDir(dir)) { *err = QString("'%1' is not a valid DFS directory character").arg(dir); return false; }
+    if (!dirAllowed(dir)) { *err = QString("'%1' is not a valid DFS directory character").arg(dir); return false; }
     if (data.size() > 0x3FFFF) { *err = m_lay.atom ? "file too large for an Atom disc" : "file too large for DFS"; return false; }
     int idx = indexOf(dir, name);
     if (idx >= 0) {
-        if (!replace) { *err = QString("'%1.%2' already exists").arg(dir, name); return false; }
+        if (!replace) { *err = QString("'%1' already exists").arg(shownName(dir, name)); return false; }
         m_files.removeAt(idx);
     }
     if (m_files.size() >= maxFiles()) {
@@ -516,7 +516,7 @@ bool Disc::addInner(QChar dir, const QString &name, const QByteArray &data, quin
 bool Disc::remove(QChar dir, const QString &name, QString *err) {
     if (!canWrite(err)) return false;
     int idx = indexOf(dir, name);
-    if (idx < 0) { *err = QString("'%1.%2' not found").arg(dir, name); return false; }
+    if (idx < 0) { *err = QString("'%1' not found").arg(shownName(dir, name)); return false; }
     m_files.removeAt(idx);
     return writeCatalogue(err);
 }
@@ -525,14 +525,13 @@ bool Disc::modify(QChar oldDir, const QString &oldName, QChar newDir, const QStr
                   quint32 load, quint32 exec, QString *err) {
     if (!canWrite(err)) return false;
     int idx = indexOf(oldDir, oldName);
-    if (idx < 0) { *err = QString("'%1.%2' not found").arg(oldDir, oldName); return false; }
+    if (idx < 0) { *err = QString("'%1' not found").arg(shownName(oldDir, oldName)); return false; }
     QString why;
     if (!validName(newName, &why)) { *err = QString("'%1': %2").arg(newName, why); return false; }
-    if (!validDir(newDir)) { *err = QString("'%1' is not a valid DFS directory character").arg(newDir); return false; }
+    if (!dirAllowed(newDir)) { *err = QString("'%1' is not a valid DFS directory character").arg(newDir); return false; }
     int clash = indexOf(newDir, newName);
-    if (clash >= 0 && clash != idx) { *err = QString("'%1.%2' already exists").arg(newDir, newName); return false; }
+    if (clash >= 0 && clash != idx) { *err = QString("'%1' already exists").arg(shownName(newDir, newName)); return false; }
     File &f = m_files[idx];
-    if (f.dir != newDir) f.atomDollar = false;
     f.name = newName; f.dir = newDir; f.locked = locked;
     f.load = load & addrMask(); f.exec = exec & addrMask();
     return writeCatalogue(err);
@@ -575,7 +574,7 @@ Report Disc::check() {
     QVector<Ext> ex;
     for (int i = 0; i < m_files.size(); ++i) {
         const File &f = m_files[i];
-        QString id = f.fullName();
+        QString id = shownName(f);
         QString why;
         if (!validName(f.name, &why)) r.warnings << QString("file %1 has an unusual name (%2)").arg(id, why);
         if (f.start < firstData()) r.errors << id + (m_watford ? ": starts inside the catalogues (sectors 0-3)" : ": starts inside the catalogue");

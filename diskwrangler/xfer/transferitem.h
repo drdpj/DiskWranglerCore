@@ -31,6 +31,8 @@ namespace dw {
 
 struct TransferItem {
     QString name;                           // the name in the source, as the document's "name" has it (a DFS file: "A.BOOT", "$.BOOT")
+    QString listed;                         // how its own disc lists it, when that isn't name (a file in an Atom disc's default
+                                            // directory: name "$.PROG", listed "PROG"); for messages, not in the document
     QString hostName;                       // what to call it on the host when that differs from name (CP/M: a name shown in a national character set); empty = from name
     bool isDir = false;
     QByteArray data;

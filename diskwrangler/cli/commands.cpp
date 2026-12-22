@@ -254,41 +254,64 @@ bool parseVolPath(Ctx &c, const VolRef &r, const QString &text, Path *out) {
 
 bool statNode(const VolRef &r, const Path &p, fs::Entry *e, QString *why) { return r.v->stat(p, e, why); }
 
-// Paths for a user's PATH text: the node itself, or every match of a wildcard in a name. A pattern with no match, or
-// a literal that isn't there, is exit 3.
-bool expandPaths(Ctx &c, const VolRef &r, const QString &text, QVector<Path> *out) {
-    Path p;
-    if (!parseVolPath(c, r, text, &p)) return false;
-    bool wild = false;
-    for (const QString &s : p.parts) wild = wild || hasWildcard(s);
-    const Qt::CaseSensitivity cs = r.v->names().caseSensitivity();
-    if (!wild) {
+// The nodes a path names: itself when it is there, or every match of the wildcards in its names. Empty: nothing.
+QVector<Path> matchPaths(const VolRef &r, const Path &p) {
+    if (!std::any_of(p.parts.begin(), p.parts.end(), hasWildcard)) {
         fs::Entry e;
         QString why;
-        if (!statNode(r, p, &e, &why)) { c.fail(ExitNotFound, QString("%1: not found").arg(r.v->displayPath(p)), r.v->displayPath(p)); return false; }
-        out->append(p);
-        return true;
+        return statNode(r, p, &e, &why) ? QVector<Path>{p} : QVector<Path>();
     }
+    const Qt::CaseSensitivity cs = r.v->names().caseSensitivity();
     QVector<Path> cur = {Path()};
     for (const QString &part : p.parts) {
         QVector<Path> next;
         for (const Path &base : cur) {
+            QString why;
             if (!hasWildcard(part)) {
                 fs::Entry e;
-                QString why;
                 if (r.v->stat(base.child(part), &e, &why)) next << base.child(part);
                 continue;
             }
             QVector<fs::Entry> l;
-            QString why;
             if (!r.v->list(base, &l, &why)) continue;
             for (const fs::Entry &e : l)
                 if (wildcardMatch(part, e.name, cs)) next << base.child(e.name);
         }
         cur = next;
     }
-    if (cur.isEmpty()) { c.fail(ExitNotFound, QString("%1: nothing matches").arg(text), text); return false; }
-    *out += cur;
+    return cur;
+}
+
+// Why p (as typed) names nothing. A command that changes the disc never reads something instead (Volume::readInstead), but says
+// where it is.
+QString notFoundText(const VolRef &r, const Path &p, const QString &typed) {
+    QString text = QString("%1: not found").arg(typed), note;
+    Path instead;
+    if (r.v->readInstead(p, &instead, &note) && !matchPaths(r, instead).isEmpty())
+        text += QString(" (%1 is in the default directory)").arg(r.v->displayPath(instead));
+    return text;
+}
+
+enum class PathUse { Read, Change };          // Read: Volume::readInstead may stand in for a path that isn't there
+
+// Paths for a user's PATH text: the node itself, or every match of a wildcard in a name. A pattern with no match, or
+// a literal that isn't there, is exit 3.
+bool expandPaths(Ctx &c, const VolRef &r, const QString &text, PathUse use, QVector<Path> *out) {
+    Path p;
+    if (!parseVolPath(c, r, text, &p)) return false;
+    QVector<Path> found = matchPaths(r, p);
+    if (found.isEmpty() && use == PathUse::Read) {
+        Path instead;
+        QString note;
+        if (r.v->readInstead(p, &instead, &note)) found = matchPaths(r, instead);
+        if (!found.isEmpty()) c.warn(note);
+    }
+    if (found.isEmpty()) {
+        if (std::any_of(p.parts.begin(), p.parts.end(), hasWildcard)) c.fail(ExitNotFound, QString("%1: nothing matches").arg(text), text);
+        else c.fail(ExitNotFound, notFoundText(r, p, r.v->displayPath(p)), r.v->displayPath(p));
+        return false;
+    }
+    *out += found;
     return true;
 }
 
@@ -319,7 +342,8 @@ Change makeChange(const QString &op, const VolRef &r, const QString &path, const
 bool exportItem(Ctx &c, const VolRef &r, const Path &dir, const fs::Entry &e, TransferItem *out) {
     const Path p = dir.child(e.name);
     TransferItem t;
-    t.name = e.shown();
+    t.name = r.v->transferName(e);
+    if (t.name != e.shown()) t.listed = r.v->listedName(e);
     t.hostName = r.v->hostNameFor(e);
     if (t.hostName.isEmpty() && e.shown() != e.name) t.hostName = e.name;     // "GAME (2)": two GAMEs don't collide
     t.isDir = e.isDir();
@@ -726,7 +750,7 @@ bool cmdLs(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         }
         for (const QString &text : pos) {
             QVector<Path> nodes;
-            if (!expandPaths(c, r, text, &nodes)) return false;
+            if (!expandPaths(c, r, text, PathUse::Read, &nodes)) return false;
             for (const Path &n : nodes) {
                 fs::Entry e;
                 QString why;
@@ -768,6 +792,18 @@ void collectEmptyDirs(const QString &dir, const QString &rel, QStringList *out) 
     }
 }
 
+// What each host file came from: its item's name, or what the disc lists it as where that differs (TransferItem::listed;
+// only a volume without folders has such items, so items and the written list go side by side).
+QHash<QString, QString> writtenFrom(const QVector<TransferItem> &items, const QJsonArray &jsonItems) {
+    QHash<QString, QString> from;
+    const bool flat = items.size() == jsonItems.size();
+    for (int i = 0; i < jsonItems.size(); ++i) {
+        const QJsonObject o = jsonItems[i].toObject();
+        from[o["path"].toString()] = flat && !items[i].listed.isEmpty() ? items[i].listed : o["name"].toString();
+    }
+    return from;
+}
+
 bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     VolRef r;
     if (!resolveVol(c, c.img.get(), p.value("vol", c.g.vol), false, &r)) return false;
@@ -776,7 +812,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     QStringList froms;
     for (int i = 0; i + 1 < pos.size(); ++i) {
         QVector<Path> nodes;
-        if (!expandPaths(c, r, pos[i], &nodes)) return false;
+        if (!expandPaths(c, r, pos[i], PathUse::Read, &nodes)) return false;
         for (const Path &n : nodes) {
             if (!exportNode(c, r, n, &items)) return false;
             froms << r.v->displayPath(n);
@@ -849,6 +885,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
                 return false;
             }
     }
+    const QHash<QString, QString> fromOf = writtenFrom(items, jsonItems);
     for (const QString &f : files) {
         const QString dest = QDir(hostDir).filePath(f);
         const bool sidecar = f.endsWith(".inf", Qt::CaseInsensitive) && files.contains(f.left(f.size() - 4));
@@ -864,9 +901,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         }
         QJsonObject w;
         w["host"] = f;
-        QString from;
-        for (const QJsonValue &ji : jsonItems)                 // the listed name of the item written as this file
-            if (ji.toObject()["path"].toString() == f) from = ji.toObject()["name"].toString();
+        const QString from = fromOf.value(f);
         w["from"] = from.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(from);
         QFileInfo fi(c.g.dryRun ? QDir(stage).filePath(f) : dest);
         w["size"] = double(fi.size());
@@ -999,7 +1034,7 @@ bool cmdRm(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     VolRef r;
     if (!resolveVol(c, c.img.get(), p.value("vol", c.g.vol), true, &r)) return false;
     QVector<Path> nodes;
-    for (const QString &t : pos) if (!expandPaths(c, r, t, &nodes)) return false;
+    for (const QString &t : pos) if (!expandPaths(c, r, t, PathUse::Change, &nodes)) return false;
     // A volume whose order means something (a tape) may name its entries by it (the second GAME is "GAME (2)" only while
     // the first is there): its entries go last first, so removing one never renames one still to be removed.
     if (r.v->caps().ordered) {
@@ -1095,7 +1130,8 @@ bool cmdMv(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     if (!parseVolPath(c, r, pos[0], &from) || !parseVolPath(c, r, pos[1], &to)) return false;
     fs::Entry e, t;
     QString why;
-    if (from.isRoot() || !statNode(r, from, &e, &why)) { c.fail(ExitNotFound, QString("%1: not found").arg(pos[0]), pos[0]); return false; }
+    if (from.isRoot()) { c.fail(ExitNotFound, QString("%1: not found").arg(pos[0]), pos[0]); return false; }
+    if (!statNode(r, from, &e, &why)) { c.fail(ExitNotFound, notFoundText(r, from, pos[0]), pos[0]); return false; }
     if (to.isRoot() || (r.v->stat(to, &t, &why) && t.isDir())) to = to.child(from.name());
     if (r.v->stat(to, &t, &why)) { c.fail(ExitConflict, QString("%1 exists").arg(r.v->displayPath(to)), r.v->displayPath(to)); return false; }
     if (from.parent() != to.parent() && !r.v->caps().renameAcrossDirs) {
@@ -1120,7 +1156,7 @@ bool cmdAttr(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     VolRef r;
     if (!resolveVol(c, c.img.get(), p.value("vol", c.g.vol), !sets.isEmpty(), &r)) return false;
     QVector<Path> nodes;
-    for (const QString &t : pos) if (!expandPaths(c, r, t, &nodes)) return false;
+    for (const QString &t : pos) if (!expandPaths(c, r, t, sets.isEmpty() ? PathUse::Read : PathUse::Change, &nodes)) return false;
     const QVector<fs::AttrSpec> specs = r.v->fileAttrs();
     if (sets.isEmpty()) {
         QJsonArray entries;
@@ -1373,7 +1409,7 @@ bool cmdCopy(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     } else {
         for (int i = 1; i < pos.size(); ++i) {
             QVector<Path> nodes;
-            if (!expandPaths(c, sr, pos[i], &nodes)) return false;
+            if (!expandPaths(c, sr, pos[i], PathUse::Read, &nodes)) return false;
             for (const Path &n : nodes) {
                 if (!exportNode(c, sr, n, &items)) return false;
                 froms << sr.v->displayPath(n);

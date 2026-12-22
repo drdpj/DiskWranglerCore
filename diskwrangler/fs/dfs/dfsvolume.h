@@ -21,8 +21,11 @@
 //
 // The list is flat. A file's path is its full name, "$.BOOT" or "A.PROG": the directory letter is part of the name
 // (a name written without one goes in $). Attributes: locked, load, exec (18-bit). Volume attributes: title, boot.
-// An Acorn Atom DOS disc (Disc::atom) is the same volume, fsId "dfs" too: its default directory (a space) is '$' here,
-// load and exec are 16-bit and it has no boot option.
+// An Acorn Atom DOS disc (Disc::atom) is the same volume, fsId "dfs" too, with 16-bit load and exec and no boot option.
+// Its default directory is a space (core v1.13.0): the listed path is " .PROG", shown and typed as "PROG"; "$.PROG" is a
+// file with a real '$' qualifier. A copy leaves the disc as "$.PROG" from either, so .inf files and the letter rules of
+// other discs are a DFS disc's, and one arriving goes in the default directory, except a real '$' file's: its item says
+// so (family "atom", "qualifier": "$"), and an Atom disc keeps it.
 
 #include <memory>
 
@@ -34,12 +37,16 @@ namespace dfs {
 
 class NameRules : public fs::NameRules {
 public:
+    explicit NameRules(const Disc *disc = nullptr) : m_disc(disc) {}    // disc: for the Atom's default directory
     bool valid(const QString &name, fs::NodeKind kind, QString *why) const override;
     QString fromHost(const QString &hostName, fs::NodeKind kind) const override;    // keeps a "D." in front
+
+private:
+    const Disc *m_disc;
 };
 
-// "A.PROG" -> ('A', "PROG"); "PROG" -> ('$', "PROG")
-void splitName(const QString &full, QChar *dir, QString *name);
+// "A.PROG" -> ('A', "PROG"); "PROG" -> ('$', "PROG"), or whatever directory a name without a letter is in
+void splitName(const QString &full, QChar *dir, QString *name, QChar none = '$');
 
 class Volume : public fs::Volume {
 public:
@@ -54,9 +61,17 @@ public:
     fs::AttrValues volumeValues() const override;
     const fs::NameRules &names() const override { return m_names; }
     fs::VolumeInfo info() const override;
-    // "A.PROG" or "PROG" (= "$.PROG"); "", "/" and "$" are the root. displayPath: "$.PROG", the root "$".
+    // "A.PROG" or "PROG" (= "$.PROG"); "", "/" and "$" are the root. displayPath: "$.PROG", the root "$". An Atom disc:
+    // "PROG" or " .PROG" is the default directory, shown "PROG", the root "/".
     bool parsePath(const QString &text, fs::Path *out, QString *err) const override;
     QString displayPath(const fs::Path &p) const override;
+    bool readInstead(const fs::Path &missing, fs::Path *instead, QString *note) const override;   // Atom: $.PROG -> PROG
+    QString listedName(const fs::Entry &e) const override;
+    QString transferName(const fs::Entry &e) const override;
+    fs::Placement placeIncoming(const TransferItem &item, const fs::Path &targetDir) const override;
+    // The path part an incoming file takes: letter and name as its source gives them, name made valid. On an Atom disc
+    // '$' is the default directory, unless the item is a real '$' file of another Atom disc.
+    QString incomingName(const TransferItem &item, QChar letter, const QString &name) const;
 
     bool list(const fs::Path &dir, QVector<fs::Entry> *out, QString *err) const override;
     // A name without a letter is in $ ("PROG" is "$.PROG"), as for read: the default stat compares listed names.
@@ -80,6 +95,8 @@ public:
     fs::AttrValues fromRetro(const QMap<QString, QJsonObject> &families, fs::NodeKind kind) const override;
 
 private:
+    void split(const QString &part, QChar *dir, QString *name) const { splitName(part, dir, name, m_d->defaultDir()); }
+    QString said(const fs::Path &p) const;               // a path as messages name it
     bool find(const fs::Path &p, int *idx, QString *err) const;
     std::shared_ptr<Disc> m_d;
     NameRules m_names;

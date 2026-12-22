@@ -39,10 +39,26 @@ it names no option the program doesn't take. A new option or command fails that 
 
 An image and a path are separate arguments, never `image:path` (the colon clashes with Windows drive letters and ADFS
 `:0`). Paths are written as in the program's GUI: `$.Games.Elite` or `Games.Elite` on ADFS (a dot separates the
-levels, and `/` is an ordinary character in an ADFS name), `A.PROG` on DFS, `/GAMES/ELITE.COM` (either slash) on FAT,
+levels, and `/` is an ordinary character in an ADFS name), `A.PROG` on DFS (an Atom disc: below), `/GAMES/ELITE.COM` (either slash) on FAT,
 `0:FILE.TXT` or `FILE.TXT` (user 0) on CP/M. On CP/M `3:` is a user area, `*:FILE.TXT` is that name in every user area,
 `*:` every user area, and the root (`/` or nothing) is the whole disc. Wildcards `*` and `?` expand in `get`, `rm`,
 `attr`, `ls`.
+
+**Acorn Atom discs (core v1.13.0).** The Atom's default directory is a space, not `$`:
+
+| Typed | Means on an Atom disc |
+| --- | --- |
+| `NAME`, `' .NAME'` | the default directory (shown `NAME`) |
+| `'$.NAME'` | a real `$` qualifier |
+| `Q.NAME` | qualifier `Q` |
+
+`*` matches the default directory's files, `*.*` every file. In a command that only reads (`ls`, `get`, `attr` without
+`--set`, the source of `copy`), `$.NAME` (or `$.` and a wildcard) that finds no real `$` file reads the default
+directory instead, with a warning that says so (`Volume::readInstead`). A command that changes the disc never does:
+`rm '$.NAME'` is exit 3, and the message says when `NAME` is in the default directory. In the JSON such a file's `name`
+and `display` are `NAME` and its `path` is `[" .NAME"]`. Files got, and copies on other discs, are `$.NAME` as from a DFS
+disc (an `.inf` file too), so a real `$` file put back from its `.inf` goes in the default directory; `copy` between
+Atom discs and a retro-files manifest keep it in `$`.
 
 | Command | Does |
 | --- | --- |

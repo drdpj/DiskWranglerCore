@@ -24,8 +24,9 @@
 // where its title would be (see Acorn Disk Wrangler's docs/disc-formats.md).
 // So are the Acorn Atom's (Atom DOS, Layout::atom): the same catalogue, with a space for the default directory (the
 // Atom's "qualifier"), 16-bit load and exec, no boot option and no cycle number (see Acorn Disk Wrangler's
-// docs/disc-formats.md, "Acorn Atom DOS"). Above the catalogue the space is shown as '$', so an Atom disc's paths,
-// drags and .inf files are a DFS disc's.
+// docs/disc-formats.md, "Acorn Atom DOS"). A file's dir is the byte on the disc: ' ' for the default directory, '$' for a
+// real '$' qualifier, two different places (core v1.13.0; until then the space was given as '$'). Disc::shownName is
+// how such a file is shown.
 #pragma once
 
 #include <QChar>
@@ -51,11 +52,10 @@ const int MaxTitle = 12;
 
 struct File {
     QString name;            // up to 7 characters
-    QChar dir = '$';         // single-letter "directory"
+    QChar dir = '$';         // single-letter "directory" (an Atom disc's default one: a space)
     bool locked = false;
     quint32 load = 0, exec = 0, length = 0, start = 0;
     int cat = 0;             // Watford 62-file disc: 0 = first catalogue (sectors 0-1), 1 = second (sectors 2-3)
-    bool atomDollar = false; // Atom disc: the directory byte on the disc is a real '$' (dir '$' is otherwise the space)
     quint32 sectors() const { return (length + SectorSize - 1) / SectorSize; }
     QString fullName() const { return QString(dir) + "." + name; }
 };
@@ -153,6 +153,11 @@ public:
     quint32 freeSectors() const;
     quint32 largestFree() const;
     const QVector<File> &files() const { return m_files; }
+    QChar defaultDir() const { return m_lay.atom ? ' ' : '$'; }   // where a name without a letter is
+    bool dirAllowed(QChar dir) const { return validDir(dir) || (m_lay.atom && dir == ' '); }
+    // How a file is shown and named in messages: "D.NAME", or on an Atom disc its name alone in the default directory.
+    QString shownName(QChar dir, const QString &name) const;
+    QString shownName(const File &f) const { return shownName(f.dir, f.name); }
     int indexOf(QChar dir, const QString &name) const;
 
     bool readFile(const File &f, QByteArray *out, QString *err) const;

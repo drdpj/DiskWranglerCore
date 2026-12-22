@@ -106,6 +106,56 @@ static QByteArray pattern(int n, int seed) {
     return b;
 }
 
+// An Atom disc's default directory (a space) and a real '$' (series atom-2): the disc of "Acorn Atom DOS discs", which
+// has BASIC, NEW and A.QUAL, and a locked $.OLD.
+static void checkAtomDirectories(dfs::Volume *vol, dfs::Disc *disc) {
+    QString err, note;
+    fs::Path p, q;
+    fs::Entry e;
+    struct { const char *text, *part, *shown; } paths[] = {{"X", " .X", "X"}, {" .X", " .X", "X"}, {"$.X", "$.X", "$.X"}, {"A.X", "A.X", "A.X"}};
+    for (const auto &t : paths) {
+        QChar d;
+        QString n;
+        CHECK(vol->parsePath(t.text, &p, &err) && p.parts.size() == 1 && vol->displayPath(p) == t.shown, QString("path '%1'").arg(t.text));
+        dfs::splitName(p.parts[0], &d, &n, disc->defaultDir());
+        CHECK(QString(d) + "." + n == t.part && vol->names().valid(p.parts[0], fs::NodeKind::File, &err), QString("path '%1': its directory").arg(t.text));
+    }
+    CHECK(vol->displayPath(fs::Path()) == "/" && vol->parsePath("/", &p, &err) && p.isRoot(), "the root is /");
+    // the same name in both is two files, no error; each is read, renamed and deleted alone
+    CHECK(vol->write(fs::Path(), "$.NEW", "real", {}, QDateTime(), false, &err) && vol->check().ok() && disc->indexOf('$', "NEW") >= 0 &&
+              disc->indexOf(' ', "NEW") >= 0, "NEW and $.NEW: " + err + vol->check().errors.join("; "));
+    QByteArray a, b;
+    CHECK(vol->read(fs::Path({"NEW"}), &a, &err) && vol->read(fs::Path({"$.NEW"}), &b, &err) && a.size() == 300 && b == "real", "each its own data");
+    CHECK(!vol->write(fs::Path(), "NEW", "x", {}, QDateTime(), false, &err) && err == "'NEW' already exists", "a clash names it: " + err);
+    CHECK(!vol->write(fs::Path(), "$.NEW", "x", {}, QDateTime(), false, &err) && err == "'$.NEW' already exists", "a clash names it: " + err);
+    CHECK(vol->rename(fs::Path({"$.NEW"}), fs::Path({" .MOVED"}), &err) && disc->indexOf(' ', "MOVED") >= 0 && disc->indexOf('$', "MOVED") < 0 &&
+              vol->rename(fs::Path({"MOVED"}), fs::Path({"$.NEW"}), &err) && disc->indexOf('$', "NEW") >= 0, "between the two: " + err);
+    dfs::Disc fresh = *disc;
+    CHECK(fresh.reload(&err) && describe(fresh) == describe(*disc), "reload is faithful with both");
+    // reading instead: only $.NAME, and only the volume's word (the command decides)
+    CHECK(vol->parsePath("$.BASIC", &p, &err) && vol->readInstead(p, &q, &note) && vol->stat(q, &e, &err) && e.name == " .BASIC" &&
+              note == "$.BASIC is not on this disc: using BASIC, in the default directory", "readInstead: " + note);
+    CHECK(!vol->readInstead(fs::Path({"A.BASIC"}), &q, &note) && !vol->readInstead(fs::Path({" .X"}), &q, &note), "nothing instead of the others");
+    CHECK(!vol->remove(fs::Path({"$.BASIC"}), &err) && !vol->setAttrs(fs::Path({"$.BASIC"}), {{"locked", true}}, &err), "changes never fall back");
+    // copies: both leave as $.NAME; only a real $ file says so, and only an Atom disc keeps it
+    auto item = [&](const char *part) {
+        dw::TransferItem t;
+        vol->stat(fs::Path({part}), &e, &err);
+        t.name = vol->transferName(e);
+        t.sourceFs = "dfs";
+        t.attrs = vol->toRetro(e);
+        return t;
+    };
+    const dw::TransferItem space = item("NEW"), real = item("$.NEW"), other = item("A.QUAL");
+    CHECK(space.name == "$.NEW" && real.name == "$.NEW" && other.name == "A.QUAL" && !space.attrs.contains("atom") && real.attrs.contains("atom"), "copied names");
+    CHECK(vol->placeIncoming(space, fs::Path()).name == " .NEW" && vol->placeIncoming(real, fs::Path()).name == "$.NEW" &&
+              vol->placeIncoming(other, fs::Path()).name == "A.QUAL", "arriving on an Atom disc");
+    dw::TransferItem plain;
+    plain.name = "GAME";
+    CHECK(vol->placeIncoming(plain, fs::Path()).name == " .GAME", "a plain name goes in the default directory");
+    CHECK(vol->remove(fs::Path({"$.NEW"}), &err) && disc->indexOf(' ', "NEW") >= 0, "deleting $.NEW leaves NEW: " + err);
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir tmp;
@@ -263,8 +313,10 @@ int main(int argc, char **argv) {
         fs::Disc fd(&c);
         fd.addMount({"drive 0", vol});
         fs::Entry e;
-        CHECK(vol->stat(fs::Path({"BASIC"}), &e, &err) && e.name == "$.BASIC" && e.attrs["load"].toUInt() == 0xC000u && e.size == 0x1000,
-              "the space directory is $ here: " + err);
+        CHECK(vol->stat(fs::Path({"BASIC"}), &e, &err) && e.name == " .BASIC" && e.attrs["load"].toUInt() == 0xC000u && e.size == 0x1000,
+              "a name alone is in the space directory: " + err);
+        CHECK(!vol->stat(fs::Path({"$.BASIC"}), &e, &err) && vol->stat(fs::Path({"$.OLD"}), &e, &err) && !vol->stat(fs::Path({"OLD"}), &e, &err),
+              "$ is a directory of its own");
         CHECK(vol->volumeAttrs().size() == 1 && !vol->volumeValues().contains("boot") && !vol->setVolumeAttrs({{"boot", 3}}, &err),
               "no boot option");
         CHECK(vol->fileAttrs()[1].bits == 16, "16-bit addresses");
@@ -293,6 +345,7 @@ int main(int argc, char **argv) {
             CHECK(fresh.reload(&err) && describe(fresh) == describe(*disc), "reload is faithful");
         }
         CHECK(vol->check().ok() && vol->check().info.join(' ').startsWith("Atom DOS drive 0"), "check: " + vol->check().info.join(' '));
+        checkAtomDirectories(vol.get(), disc.get());
         // a DFS catalogue with no space directory: DFS first, Atom DOS possible
         QByteArray plain(400 * 256, 0);
         plain.replace(0, 512, catalogue(400, "PLAIN"));

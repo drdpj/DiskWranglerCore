@@ -911,7 +911,8 @@ bool DiscWindow::exportItems(const QVector<Item> &items, QVector<TransferItem> *
 
 bool DiscWindow::exportEntry(const fs::Volume *v, const fs::Path &path, const fs::Entry &e, TransferItem *t, QString *err,
                              int depth) const {
-    t->name = e.shown();
+    t->name = v->transferName(e);
+    if (t->name != e.shown()) t->listed = v->listedName(e);
     t->hostName = v->hostNameFor(e);
     if (t->hostName.isEmpty() && e.shown() != e.name) t->hostName = e.name;   // "GAME (2)": two GAMEs don't collide
     t->when = e.modified;

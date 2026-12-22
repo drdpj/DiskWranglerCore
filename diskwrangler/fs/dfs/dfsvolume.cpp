@@ -18,21 +18,22 @@
 #include "dfsvolume.h"
 
 #include <diskwrangler/fs/usage.h>
+#include <diskwrangler/xfer/transferitem.h>
 
 namespace dw {
 namespace dfs {
 
-void splitName(const QString &full, QChar *dir, QString *name) {
+void splitName(const QString &full, QChar *dir, QString *name, QChar none) {
     if (full.size() >= 3 && full[1] == '.') { *dir = full[0]; *name = full.mid(2); }
-    else { *dir = '$'; *name = full; }
+    else { *dir = none; *name = full; }
 }
 
 bool NameRules::valid(const QString &full, fs::NodeKind kind, QString *why) const {
     if (kind != fs::NodeKind::File) { if (why) *why = "DFS has no directories"; return false; }
     QChar d;
     QString n;
-    splitName(full, &d, &n);
-    if (!validDir(d)) { if (why) *why = QString("'%1' can't be a DFS directory").arg(d); return false; }
+    splitName(full, &d, &n, m_disc ? m_disc->defaultDir() : QChar('$'));
+    if (!(m_disc ? m_disc->dirAllowed(d) : validDir(d))) { if (why) *why = QString("'%1' can't be a DFS directory").arg(d); return false; }
     return validName(n, why);
 }
 
@@ -46,8 +47,8 @@ QString NameRules::fromHost(const QString &host, fs::NodeKind) const {
 
 static void noDelete(Disc *) {}
 
-Volume::Volume(Disc *disc) : m_d(disc, noDelete) {}
-Volume::Volume(std::shared_ptr<Disc> disc) : m_d(std::move(disc)) {}
+Volume::Volume(Disc *disc) : m_d(disc, noDelete), m_names(disc) {}
+Volume::Volume(std::shared_ptr<Disc> disc) : m_d(std::move(disc)), m_names(m_d.get()) {}
 
 fs::Caps Volume::caps() const {
     fs::Caps c;
@@ -96,24 +97,57 @@ fs::VolumeInfo Volume::info() const {
 }
 
 bool Volume::parsePath(const QString &text, fs::Path *out, QString *err) const {
-    const QString t = text.trimmed();
+    QString t = text.trimmed();
+    if (m_d->atom() && t.startsWith('.') && text.startsWith(' ')) t.prepend(' ');     // " .NAME": the space is a qualifier
     *out = fs::Path();
     if (t.isEmpty() || t == "/" || t == "$") return true;
     if (t.contains('/')) { if (err) *err = "a DFS path is D.NAME or NAME, with no '/'"; return false; }
     QChar d;
     QString n;
-    splitName(t, &d, &n);
+    split(t, &d, &n);
     if (n.isEmpty()) { if (err) *err = "a DFS name is missing after the directory letter: " + t; return false; }
     out->parts << QString(d) + "." + n;
     return true;
 }
 
 QString Volume::displayPath(const fs::Path &p) const {
-    if (p.isRoot()) return "$";
+    if (p.isRoot()) return m_d->atom() ? "/" : "$";
     QChar d;
     QString n;
-    splitName(p.parts[0], &d, &n);
-    return QString(d) + "." + n;
+    split(p.parts[0], &d, &n);
+    return m_d->shownName(d, n);
+}
+
+QString Volume::said(const fs::Path &p) const { return m_d->atom() ? displayPath(p) : p.toString(); }
+
+bool Volume::readInstead(const fs::Path &missing, fs::Path *instead, QString *note) const {
+    if (!m_d->atom() || missing.parts.size() != 1 || !missing.parts[0].startsWith("$.")) return false;
+    *instead = fs::Path({" ." + missing.parts[0].mid(2)});
+    *note = QString("%1 is not on this disc: using %2, in the default directory").arg(displayPath(missing), displayPath(*instead));
+    return true;
+}
+
+QString Volume::listedName(const fs::Entry &e) const { return m_d->atom() ? displayPath(fs::Path({e.name})) : e.name; }
+
+QString Volume::transferName(const fs::Entry &e) const {
+    return m_d->atom() && e.name.startsWith(" .") ? "$." + e.name.mid(2) : e.name;
+}
+
+QString Volume::incomingName(const TransferItem &item, QChar letter, const QString &name) const {
+    if (m_d->atom() && letter == '$' && item.attrs.value("atom").value("qualifier").toString() != "$") letter = ' ';
+    return QString(letter) + "." + sanitizeName(name);
+}
+
+fs::Placement Volume::placeIncoming(const TransferItem &item, const fs::Path &targetDir) const {
+    if (!m_d->atom() || item.isDir) return fs::Volume::placeIncoming(item, targetDir);
+    QChar d;
+    QString n;
+    splitName(item.name, &d, &n);
+    if (!validDir(d)) d = '$';
+    fs::Placement p;
+    p.dir = targetDir;
+    p.name = incomingName(item, d, n);
+    return p;
 }
 
 bool Volume::list(const fs::Path &dir, QVector<fs::Entry> *out, QString *err) const {
@@ -139,12 +173,12 @@ bool Volume::usage(fs::UsageSink *sink, QString *) const {
 bool Volume::eraseDeleted(fs::WipeResult *result, QString *err) { return m_d->eraseSlack(&result->entries, err); }
 
 bool Volume::find(const fs::Path &p, int *idx, QString *err) const {
-    if (p.parts.size() != 1) { *err = "no such file: " + p.toString(); return false; }
+    if (p.parts.size() != 1) { *err = "no such file: " + said(p); return false; }
     QChar d;
     QString n;
-    splitName(p.parts[0], &d, &n);
+    split(p.parts[0], &d, &n);
     *idx = m_d->indexOf(d, n);
-    if (*idx < 0) { *err = "no such file: " + p.parts[0]; return false; }
+    if (*idx < 0) { *err = "no such file: " + said(p); return false; }
     return true;
 }
 
@@ -152,7 +186,7 @@ bool Volume::stat(const fs::Path &node, fs::Entry *out, QString *err) const {
     if (node.isRoot()) return fs::Volume::stat(node, out, err);
     int i;
     QString why;
-    if (!find(node, &i, &why)) { if (err) *err = "not found: " + node.toString(); return false; }   // the default's text
+    if (!find(node, &i, &why)) { if (err) *err = "not found: " + said(node); return false; }   // the default's text
     const File &f = m_d->files()[i];
     *out = fs::Entry();
     out->name = f.fullName();
@@ -171,7 +205,7 @@ bool Volume::write(const fs::Path &dir, const QString &full, const QByteArray &d
     if (!dir.isRoot()) { *err = "DFS has no directories"; return false; }
     QChar d;
     QString n;
-    splitName(full, &d, &n);
+    split(full, &d, &n);
     return m_d->addFile(d, n, data, a.value("load").toUInt() & m_d->addrMask(), a.value("exec").toUInt() & m_d->addrMask(),
                         a.value("locked").toBool(), replace, err);
 }
@@ -190,7 +224,7 @@ bool Volume::rename(const fs::Path &from, const fs::Path &to, QString *err) {
     const File f = m_d->files()[i];
     QChar d;
     QString n;
-    splitName(to.parts[0], &d, &n);
+    split(to.parts[0], &d, &n);
     return m_d->modify(f.dir, f.name, d, n, f.locked, f.load, f.exec, err);
 }
 
@@ -218,7 +252,9 @@ QMap<QString, QJsonObject> Volume::toRetro(const fs::Entry &e) const {
     a["load"] = hex8(extendAddr(e.attrs.value("load").toUInt()));
     a["exec"] = hex8(extendAddr(e.attrs.value("exec").toUInt()));
     a["access"] = e.attrs.value("locked").toBool() ? "L" : "WR";
-    return {{"acorn", a}};
+    QMap<QString, QJsonObject> families{{"acorn", a}};
+    if (m_d->atom() && e.name.startsWith("$.")) families["atom"] = QJsonObject{{"qualifier", "$"}};   // a real '$'
+    return families;
 }
 
 fs::AttrValues Volume::fromRetro(const QMap<QString, QJsonObject> &families, fs::NodeKind) const {

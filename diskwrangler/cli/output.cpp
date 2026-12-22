@@ -118,7 +118,7 @@ QJsonObject entryJson(const fs::Volume &v, const fs::Path &dir, const fs::Entry 
     static const char *const kinds[] = {"file", "dir", "namespace"};
     const fs::Path p = dir.child(e.name);
     QJsonObject o;
-    o["name"] = e.name;
+    o["name"] = v.listedName(e);
     if (!e.label.isEmpty()) o["label"] = e.label;            // only a volume that labels its entries (a tape)
     o["path"] = QJsonArray::fromStringList(p.parts);
     o["display"] = v.displayPath(p);

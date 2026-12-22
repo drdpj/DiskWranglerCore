@@ -1068,3 +1068,11 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    link. `get` makes empty directories, and with `--dry-run` makes nothing. New: `Container::ReadAhead` holds a raw
    file of up to 8 MB in memory while a program works out its format (CP/M's detection read the same sectors half a
    million times). Tests: `devicetest` and `clitest` sections. `DW_CORE_VERSION` is 1.12.0.
+14. **The Atom's default directory is a space (core v1.13.0, series `atom-2`).** v1.6.0 gave it as `$` everywhere above
+   the catalogue, so `ONLINE` and a real `$.ONLINE` were one name: the check called it an error and nothing could reach
+   the second. Now `dfs::File::dir` is the byte on the disc (`File::atomDollar` is gone), the volume's path part is
+   `" .NAME"`, and `Disc::shownName` / `Volume::displayPath` show `NAME`. New in `fs::Volume`, each with a default that
+   changes nothing: `readInstead` (reading `$.NAME` for the default directory), `listedName` (the JSON's `name`) and
+   `transferName` (a copy is `$.NAME`, so the letter rules and `.inf` files are as they were); `TransferItem::listed`
+   keeps the source's own name for messages. A real `$` file's item carries family `atom`, `"qualifier": "$"`. A DFS
+   disc is not affected. Tests: `moduletest`; Acorn Disk Wrangler's console cases. `DW_CORE_VERSION` is 1.13.0.

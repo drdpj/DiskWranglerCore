@@ -184,6 +184,15 @@ public:
     // text parsePath reads back to the same Path.
     virtual bool parsePath(const QString &text, Path *out, QString *err) const;
     virtual QString displayPath(const Path &p) const;
+    // Reading only: what to read when missing isn't there (an Atom disc: "$.NAME" typed for the default directory's
+    // NAME), with a note that says so. missing may hold wildcards. Commands that change the disc never use it. Default:
+    // nothing, false.
+    virtual bool readInstead(const Path &missing, Path *instead, QString *note) const { Q_UNUSED(missing); Q_UNUSED(instead); Q_UNUSED(note); return false; }
+    // The entry's name as a listing gives it (the JSON's "name"), where that isn't its path part (an Atom disc's default
+    // directory). Default: its name.
+    virtual QString listedName(const Entry &e) const { return e.name; }
+    // The name an entry's copy carries (TransferItem::name). Default: what is shown.
+    virtual QString transferName(const Entry &e) const { return e.shown(); }
     // What to call an entry on the host when that isn't its name (CP/M in a national character set). Empty = its name.
     virtual QString hostNameFor(const Entry &) const { return QString(); }
 
