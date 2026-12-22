@@ -71,134 +71,203 @@ QHash<QString, QString> writtenFrom(const QVector<TransferItem> &items, const QJ
     return from;
 }
 
+// The files get was asked for, as items.
+bool getItems(Ctx &c, const VolRef &r, const QStringList &paths, QVector<TransferItem> *items) {
+    for (const QString &path : paths) {
+        QVector<Path> nodes;
+        if (!expandPaths(c, r, path, PathUse::Read, &nodes)) return false;
+        for (const Path &n : std::as_const(nodes))
+            if (!exportNode(c, r, n, items)) return false;
+    }
+    return true;
+}
+
+// get to '-': the one file's bytes on standard output.
+bool getToStdout(Ctx &c, const QVector<TransferItem> &items) {
+    if (c.g.json) { c.fail(ExitUsage, "get to '-' (stdout) can't be combined with --json"); return false; }
+    if (items.size() != 1 || items[0].isDir) { c.fail(ExitUsage, "get to '-' needs exactly one file"); return false; }
+    const QByteArray d = items[0].data;
+    fwrite(d.constData(), 1, size_t(d.size()), stdout);
+    fflush(stdout);
+    return true;
+}
+
+// --user-folders=auto: a folder per user when the files come from more than one user area
+QString autoUserFolders(const QVector<TransferItem> &items) {
+    QSet<int> users;
+    for (const TransferItem &t : items)
+        if (t.attrs.contains("cpm")) users.insert(t.attrs.value("cpm").value("user").toInt());
+    return users.size() > 1 ? "on" : "off";
+}
+
+bool getOptions(Ctx &c, const Parsed &p, const QVector<TransferItem> &items, GetOptions *go) {
+    go->sidecars = p.value("sidecars", "inf");
+    go->userFolders = p.value("user-folders", "auto");
+    go->trim = p.has("trim");
+    const bool hostFs = c.app.options.contains("sidecars-hostfs");      // acorndw: RISC OS HostFS names (core v1.9.0)
+    if (go->sidecars != "inf" && go->sidecars != "none" && !(hostFs && go->sidecars == "hostfs")) {
+        c.fail(ExitUsage, hostFs ? "--sidecars is inf, hostfs or none" : "--sidecars is inf or none");
+        return false;
+    }
+    if (go->userFolders != "auto" && go->userFolders != "on" && go->userFolders != "off") {
+        c.fail(ExitUsage, "--user-folders is auto, on or off");
+        return false;
+    }
+    if (go->userFolders == "auto") go->userFolders = autoUserFolders(items);
+    return true;
+}
+
+// The files as get writes them, in a staging folder inside the destination: they are moved from there, so that
+// nothing is touched when a name is taken. (A dry run writes nothing in the destination: its staging folder is in a
+// temporary one.) The folder goes when this does, whatever became of the files.
+class StagedFiles {
+public:
+    explicit StagedFiles(const QString &destination) : hostDir(destination) {}
+    ~StagedFiles() { if (!m_dir.isEmpty()) QDir(m_dir).removeRecursively(); }
+    Q_DISABLE_COPY(StagedFiles)
+    bool write(Ctx &c, const QVector<TransferItem> &items, const xfer::HostPolicy &policy);
+    QString staged(const QString &file) const { return QDir(m_dir).filePath(file); }
+    QString destination(const QString &file) const { return QDir(hostDir).filePath(file); }
+    bool isSidecar(const QString &file) const {
+        return file.endsWith(".inf", Qt::CaseInsensitive) && files.contains(file.left(file.size() - 4));
+    }
+
+    const QString hostDir;
+    QStringList files, emptyDirs;            // relative to the folder
+    QJsonArray jsonItems;                    // as xfer::writeHost describes them, for the manifest
+    QSet<QString> skipped;                   // the files --skip leaves out
+
+private:
+    std::unique_ptr<QTemporaryDir> m_dry;
+    QString m_dir;
+};
+
+bool StagedFiles::write(Ctx &c, const QVector<TransferItem> &items, const xfer::HostPolicy &policy) {
+    if (c.g.dryRun) {
+        m_dry.reset(new QTemporaryDir);
+        if (!m_dry->isValid()) {
+            c.fail(ExitFailed, "cannot create a temporary folder: " + m_dry->errorString());
+            return false;
+        }
+    } else {
+        QDir().mkpath(hostDir);
+    }
+    const QString name = ".dwcli-" + QUuid::createUuid().toString(QUuid::Id128).left(10);
+    m_dir = QDir(m_dry ? m_dry->path() : hostDir).filePath(name);
+    QStringList top, errors;
+    xfer::writeHost(items, m_dir, policy, &top, &jsonItems, &errors);
+    if (!errors.isEmpty()) { c.fail(ExitFailed, errors.join("; ")); return false; }
+    collectFiles(m_dir, QString(), &files);
+    collectEmptyDirs(m_dir, QString(), &emptyDirs);
+    return true;
+}
+
+// Names already in the destination: --skip leaves those files out, --replace replaces them, neither is a conflict.
+bool checkClashes(Ctx &c, const Parsed &p, StagedFiles *s) {
+    for (const QString &f : std::as_const(s->files)) {
+        const QString dest = s->destination(f);
+        if (!QFileInfo::exists(dest) && !QFileInfo(dest).isSymLink()) continue;
+        if (p.has("skip")) { s->skipped.insert(f); continue; }
+        if (!p.has("replace")) {
+            c.fail(ExitConflict, QString("%1 exists: use --replace or --skip").arg(QDir::toNativeSeparators(dest)), f);
+            return false;
+        }
+    }
+    for (const QString &f : std::as_const(s->files))                          // an .inf goes with its file
+        if (f.endsWith(".inf", Qt::CaseInsensitive) && s->skipped.contains(f.left(f.size() - 4))) s->skipped.insert(f);
+    return true;
+}
+
+bool makeEmptyDirs(Ctx &c, const StagedFiles &s) {
+    for (const QString &f : s.emptyDirs)
+        if (!QDir().mkpath(s.destination(f))) {
+            c.fail(ExitFailed, QString("cannot create the folder %1").arg(QDir::toNativeSeparators(s.destination(f))));
+            return false;
+        }
+    return true;
+}
+
+bool moveIntoPlace(Ctx &c, const StagedFiles &s, const QString &file) {
+    const QString dest = s.destination(file);
+    QDir().mkpath(QFileInfo(dest).absolutePath());
+    if (QFileInfo::exists(dest)) QFile::remove(dest);
+    if (QFile::rename(s.staged(file), dest)) return true;
+    c.fail(ExitFailed, QString("cannot write %1").arg(dest));
+    return false;
+}
+
+// What get reports of a file written: from is what it came from on the disc, size is that of the file at `at`.
+QJsonObject writtenJson(const QString &file, const QString &from, const QString &at, bool sidecar) {
+    QJsonObject w;
+    w["host"] = file;
+    w["from"] = from.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(from);
+    w["size"] = double(QFileInfo(at).size());
+    w["sidecar"] = sidecar;
+    return w;
+}
+
+// Every file moved to its place (a dry run: only reported), but for those skipped. A failure reports no changes.
+bool placeFiles(Ctx &c, const VolRef &r, const QVector<TransferItem> &items, const StagedFiles &s,
+                QJsonArray *written) {
+    const QHash<QString, QString> fromOf = writtenFrom(items, s.jsonItems);
+    QVector<Change> changes;
+    for (const QString &f : s.files) {
+        if (s.skipped.contains(f)) { changes << makeChange("skip", r, f, QString(), "exists"); continue; }
+        if (!c.g.dryRun && !moveIntoPlace(c, s, f)) return false;
+        const QString from = fromOf.value(f);
+        const bool sidecar = s.isSidecar(f);
+        written->append(writtenJson(f, from, c.g.dryRun ? s.staged(f) : s.destination(f), sidecar));
+        changes << makeChange("add", r, f, from, sidecar ? "sidecar" : QString());
+    }
+    c.addChanges(changes);
+    return true;
+}
+
+// --manifest: the files written, as a retro-files document.
+bool writeManifest(Ctx &c, const VolRef &r, const StagedFiles &s, const QString &file) {
+    QJsonArray kept;
+    for (const QJsonValue &ji : s.jsonItems)
+        if (!s.skipped.contains(ji.toObject().value("path").toString())) kept.append(ji);
+    const QByteArray doc = xfer::makeJson(kept, s.hostDir, c.imagePath, r.v->fsId(), c.app.program.name);
+    QFile f(file);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(doc) == doc.size()) return true;
+    c.fail(ExitFailed, QString("cannot write %1: %2").arg(file, f.errorString()));
+    return false;
+}
+
 } // namespace
 
 bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     VolRef r;
     if (!resolveVol(c, c.img.get(), p.value("vol", c.g.vol), false, &r)) return false;
-    const QString hostDir = pos.last();
     QVector<TransferItem> items;
-    QStringList froms;
-    for (int i = 0; i + 1 < pos.size(); ++i) {
-        QVector<Path> nodes;
-        if (!expandPaths(c, r, pos[i], PathUse::Read, &nodes)) return false;
-        for (const Path &n : std::as_const(nodes)) {
-            if (!exportNode(c, r, n, &items)) return false;
-            froms << r.v->displayPath(n);
-        }
-    }
-    if (hostDir == "-") {
-        if (c.g.json) { c.fail(ExitUsage, "get to '-' (stdout) can't be combined with --json"); return false; }
-        if (items.size() != 1 || items[0].isDir) { c.fail(ExitUsage, "get to '-' needs exactly one file"); return false; }
-        const QByteArray d = items[0].data;
-        fwrite(d.constData(), 1, size_t(d.size()), stdout);
-        fflush(stdout);
+    if (!getItems(c, r, pos.mid(0, pos.size() - 1), &items)) return false;
+    if (pos.last() == "-") {
         *res = Result();
-        return true;
+        return getToStdout(c, items);
     }
     GetOptions go;
-    go.sidecars = p.value("sidecars", "inf");
-    go.userFolders = p.value("user-folders", "auto");
-    go.trim = p.has("trim");
-    const bool hostFs = c.app.options.contains("sidecars-hostfs");      // acorndw: RISC OS HostFS names (core v1.9.0)
-    if (go.sidecars != "inf" && go.sidecars != "none" && !(hostFs && go.sidecars == "hostfs")) {
-        c.fail(ExitUsage, hostFs ? "--sidecars is inf, hostfs or none" : "--sidecars is inf or none");
-        return false;
-    }
-    if (go.userFolders != "auto" && go.userFolders != "on" && go.userFolders != "off") { c.fail(ExitUsage, "--user-folders is auto, on or off"); return false; }
+    if (!getOptions(c, p, items, &go)) return false;
     QString err;
     int code = ExitFailed;
-    if (go.userFolders == "auto") {          // a folder per user when the files come from more than one user area
-        QSet<int> users;
-        for (const TransferItem &t : std::as_const(items)) if (t.attrs.contains("cpm")) users.insert(t.attrs.value("cpm").value("user").toInt());
-        go.userFolders = users.size() > 1 ? "on" : "off";
-    }
-    std::shared_ptr<xfer::HostPolicy> policy = c.be()->hostPolicy(go, &err, &code);
+    const std::shared_ptr<xfer::HostPolicy> policy = c.be()->hostPolicy(go, &err, &code);
     if (!policy) { c.fail(code, err); return false; }
 
-    // written into a staging folder inside hostDir, then moved, so that nothing is touched when a name is taken
-    const bool replace = p.has("replace"), skip = p.has("skip");
-    // (a dry run writes nothing there: its staging folder is a temporary one)
-    std::unique_ptr<QTemporaryDir> dry(c.g.dryRun ? new QTemporaryDir : nullptr);
-    if (dry && !dry->isValid()) { c.fail(ExitFailed, "cannot create a temporary folder: " + dry->errorString()); return false; }
-    if (!c.g.dryRun) QDir().mkpath(hostDir);
-    const QString stage = QDir(dry ? dry->path() : hostDir).filePath(".dwcli-" + QUuid::createUuid().toString(QUuid::Id128).left(10));
-    QStringList top, errors;
-    QJsonArray jsonItems;
-    xfer::writeHost(items, stage, *policy, &top, &jsonItems, &errors);
-    if (!errors.isEmpty()) { QDir(stage).removeRecursively(); c.fail(ExitFailed, errors.join("; ")); return false; }
-    QStringList files;
-    collectFiles(stage, QString(), &files);
-    QSet<QString> skipped;
-    for (const QString &f : std::as_const(files)) {
-        const QString dest = QDir(hostDir).filePath(f);
-        if (!QFileInfo::exists(dest) && !QFileInfo(dest).isSymLink()) continue;
-        if (skip) { skipped.insert(f); continue; }
-        if (!replace) {
-            QDir(stage).removeRecursively();
-            c.fail(ExitConflict, QString("%1 exists: use --replace or --skip").arg(QDir::toNativeSeparators(dest)), f);
-            return false;
-        }
-    }
-    for (const QString &f : std::as_const(files))                             // an .inf goes with its file
-        if (f.endsWith(".inf", Qt::CaseInsensitive) && skipped.contains(f.left(f.size() - 4))) skipped.insert(f);
+    StagedFiles staged(pos.last());
+    if (!staged.write(c, items, *policy) || !checkClashes(c, p, &staged)) return false;
+    if (!c.g.dryRun && !makeEmptyDirs(c, staged)) return false;
     QJsonArray written;
-    QVector<Change> changes;
-    if (!c.g.dryRun) {
-        QStringList empty;
-        collectEmptyDirs(stage, QString(), &empty);
-        for (const QString &f : std::as_const(empty))
-            if (!QDir().mkpath(QDir(hostDir).filePath(f))) {
-                QDir(stage).removeRecursively();
-                c.fail(ExitFailed, QString("cannot create the folder %1").arg(QDir::toNativeSeparators(QDir(hostDir).filePath(f))));
-                return false;
-            }
-    }
-    const QHash<QString, QString> fromOf = writtenFrom(items, jsonItems);
-    for (const QString &f : std::as_const(files)) {
-        const QString dest = QDir(hostDir).filePath(f);
-        const bool sidecar = f.endsWith(".inf", Qt::CaseInsensitive) && files.contains(f.left(f.size() - 4));
-        if (skipped.contains(f)) { changes << makeChange("skip", r, f, QString(), "exists"); continue; }
-        if (!c.g.dryRun) {
-            QDir().mkpath(QFileInfo(dest).absolutePath());
-            if (QFileInfo::exists(dest)) QFile::remove(dest);
-            if (!QFile::rename(QDir(stage).filePath(f), dest)) {
-                QDir(stage).removeRecursively();
-                c.fail(ExitFailed, QString("cannot write %1").arg(dest));
-                return false;
-            }
-        }
-        QJsonObject w;
-        w["host"] = f;
-        const QString from = fromOf.value(f);
-        w["from"] = from.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(from);
-        QFileInfo fi(c.g.dryRun ? QDir(stage).filePath(f) : dest);
-        w["size"] = double(fi.size());
-        w["sidecar"] = sidecar;
-        written.append(w);
-        changes << makeChange("add", r, f, from, sidecar ? "sidecar" : QString());
-    }
-    QString manifest;
-    if (p.has("manifest") && !c.g.dryRun) {
-        QJsonArray kept;
-        for (const QJsonValue &ji : std::as_const(jsonItems))
-            if (!skipped.contains(ji.toObject().value("path").toString())) kept.append(ji);
-        const QByteArray doc = xfer::makeJson(kept, hostDir, c.imagePath, r.v->fsId(), c.app.program.name);
-        manifest = p.value("manifest");
-        QFile f(manifest);
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(doc) != doc.size()) {
-            QDir(stage).removeRecursively();
-            c.fail(ExitFailed, QString("cannot write %1: %2").arg(manifest, f.errorString()));
-            return false;
-        }
-    }
-    QDir(stage).removeRecursively();
-    c.addChanges(changes);
+    if (!placeFiles(c, r, items, staged, &written)) return false;
+    const QString manifest = c.g.dryRun ? QString() : p.value("manifest");
+    if (p.has("manifest") && !c.g.dryRun && !writeManifest(c, r, staged, manifest)) return false;
+
     Result o;
     o["written"] = written;
     o["manifest"] = manifest.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(manifest);
     *res = o;
-    if (!c.g.json && !c.g.quiet) for (const QJsonValue &w : std::as_const(written)) printf("%s\n", qPrintable(w.toObject().value("host").toString()));
+    if (!c.g.json && !c.g.quiet)
+        for (const QJsonValue &w : std::as_const(written))
+            printf("%s\n", qPrintable(w.toObject().value("host").toString()));
     return true;
 }
 
