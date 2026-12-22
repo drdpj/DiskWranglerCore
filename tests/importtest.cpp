@@ -354,7 +354,7 @@ int main(int argc, char **argv) {
               "Into with a prefix: F.ONE and F.TWO (an ADFS directory F as DFS letter F), TOP still in $");
         CHECK(seenName == "F" && seenTarget.isRoot(), "the hook gets the folder and where its files would go");
         auto h = makeDfs(d);
-        Run c = runGui(h->v(), items, {}, [](const TransferItem &, const fs::Path &) { DirChoice c; c.action = DirChoice::Skip; return c; });
+        Run c = runGui(h->v(), items, {}, [](const TransferItem &, const fs::Path &) { DirChoice choice; choice.action = DirChoice::Skip; return choice; });
         CHECK(c.ok && c.r.added == 1 && countFiles(h->v()) == 1 && c.r.changes.size() == 2 && c.r.changes[0].op == "skip" &&
                   c.r.changes[0].note == "folder" && c.r.changes[0].from == "F", "Skip: nothing from the folder, a skip change for it");
         auto k = makeDfs(d);
@@ -362,7 +362,7 @@ int main(int argc, char **argv) {
         CHECK(e.ok && e.r.added == 3 && e.r.flattened == 1 && e.r.warnings.size() == 1, "Flatten from the hook: as with no hook");
         auto m = makeDfs(d);
         Run x = runGui(m->v(), {file("FIRST", "1"), folder("F", {file("ONE", "1")}), file("LAST", "l")}, {},
-                       [](const TransferItem &, const fs::Path &) { DirChoice c; c.action = DirChoice::Cancel; return c; });
+                       [](const TransferItem &, const fs::Path &) { DirChoice choice; choice.action = DirChoice::Cancel; return choice; });
         CHECK(x.ok && x.r.cancelled && x.r.added == 1 && countFiles(m->v()) == 1, "Cancel from the hook: FIRST kept, the rest not tried");
         // a folder inside a folder: asked again; Flatten keeps the outer folder's place and prefix
         auto n = makeDfs(d);
@@ -370,9 +370,9 @@ int main(int argc, char **argv) {
         Run y = runGui(n->v(), {folder("G", {file("A", "a"), folder("SUB", {file("B", "b")}), folder("H", {file("C", "c")})})}, {},
                        [&](const TransferItem &dir, const fs::Path &) {
                            asked << dir.name;
-                           DirChoice c;
-                           if (dir.name.size() == 1) { c.action = DirChoice::Into; c.prefix = dir.name + "."; }
-                           return c;
+                           DirChoice choice;
+                           if (dir.name.size() == 1) { choice.action = DirChoice::Into; choice.prefix = dir.name + "."; }
+                           return choice;
                        });
         CHECK(y.ok && asked == QStringList({"G", "SUB", "H"}) && readBack(n->v(), fs::Path({"G.A"})) == "a" &&
                   readBack(n->v(), fs::Path({"G.B"})) == "b" && readBack(n->v(), fs::Path({"H.C"})) == "c",
@@ -393,7 +393,6 @@ int main(int argc, char **argv) {
     printf("What failed, the error hook, and a locked file left to the volume (step 5l)\n");
     {
         auto f = makeFat(d);
-        QString err;
         CHECK(f->v()->write(fs::Path(), "A", "a", {}, QDateTime(), false, &err) && f->v()->mkdir(fs::Path(), "SUB", &err), "set up: a file A and a directory SUB");
         Importer imp(f->v(), "DOS", ImportOptions());
         imp.setOnError(OnError::Continue);
@@ -434,11 +433,10 @@ int main(int argc, char **argv) {
     }
     {   // DFS counts its catalogue's cycle number on at every write: a locked file replaced is one write when left to the
         // volume (unlockBeforeReplace off), two when unlocked first (the default)
-        auto cycle = [](Fixture *f) { QByteArray b; QString err; f->lin->read(256 + 4, 1, &b, &err); return quint8(b.isEmpty() ? 0 : b.at(0)); };
+        auto cycle = [](Fixture *f) { QByteArray b; QString msg; f->lin->read(256 + 4, 1, &b, &msg); return quint8(b.isEmpty() ? 0 : b.at(0)); };
         int counted[2];
         for (int unlock = 0; unlock < 2; ++unlock) {
             auto f = makeDfs(d);
-            QString err;
             f->v()->write(fs::Path(), "$.LOCKED", "old", {{"locked", true}}, QDateTime(), false, &err);
             const quint8 before = cycle(f.get());
             ImportOptions o;

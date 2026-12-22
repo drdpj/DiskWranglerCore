@@ -131,7 +131,7 @@ bool Importer::ensureDir(const fs::Path &dir, ImportResult *r, ImportError *e) {
             }
         } else {
             QString why;
-            if (!guarded([&](QString *x) { return m_v->mkdir(cur, part, x); }, &why)) {
+            if (!guarded([&](QString *msg) { return m_v->mkdir(cur, part, msg); }, &why)) {
                 *e = makeError(ImportError::Failed, QString("%1: %2").arg(m_v->displayPath(next), why), m_v->displayPath(next));
                 e->cause = ImportError::MakeDir;          // (why stays the whole message, as it always was)
                 e->name = part;

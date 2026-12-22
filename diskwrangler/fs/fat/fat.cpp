@@ -749,8 +749,8 @@ void Volume::usage(fs::UsageSink *sink) const {
             if (first == 0xE5) {                     // its first character is gone: shown as '?'
                 QByteArray b(p, 8);
                 b[0] = '?';
-                const QString base = QString::fromLatin1(b).trimmed(), ext = QString::fromLatin1(p + 8, 3).trimmed();
-                const QString name = ext.isEmpty() ? base : base + "." + ext;
+                const QString stem = QString::fromLatin1(b).trimmed(), ext = QString::fromLatin1(p + 8, 3).trimmed();
+                const QString name = ext.isEmpty() ? stem : stem + "." + ext;
                 if (d.cluster >= 2) deleted.append(Deleted{d.cluster, d.size, d.isDir(), path.child(name), name + " (deleted)"});
                 continue;
             }

@@ -332,7 +332,7 @@ int main(int argc, char **argv) {
             const QByteArray f = slurp(d + "/h0.imd");
             int at = f.indexOf(char(0x1A)) + 1, side1 = 0, mapped = 0;
             while (at + 5 <= f.size()) {                          // walk the tracks: mode, cyl, head, count, size
-                const int head = quint8(f[at + 2]), n = quint8(f[at + 3]), size = 128 << quint8(f[at + 4]);
+                const int head = quint8(f[at + 2]), n = quint8(f[at + 3]), sectorSize = 128 << quint8(f[at + 4]);
                 at += 5 + n;
                 if ((head & 0x3F) == 1) {
                     ++side1;
@@ -340,7 +340,7 @@ int main(int argc, char **argv) {
                 }
                 if (head & 0x80) at += n;
                 if (head & 0x40) at += n;
-                for (int k = 0; k < n; ++k) at += quint8(f[at]) % 2 == 0 ? 2 : 1 + size;
+                for (int k = 0; k < n; ++k) at += quint8(f[at]) % 2 == 0 ? 2 : 1 + sectorSize;
             }
             CHECK(side1 == 3 && mapped == 3, QString("every side-1 track: head byte 0x41, head map of zeros (%1 of %2)").arg(mapped).arg(side1));
         }

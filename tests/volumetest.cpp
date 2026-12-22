@@ -215,7 +215,7 @@ int main(int argc, char **argv) {
         r = disc.validateTouched(&per);
         CHECK(!disc.dirty() && r.ok() && r.info.isEmpty() && per.size() == 2 && per[0].info.isEmpty() && per[1].errors.isEmpty(),
               "nothing staged: no mount is checked");
-        CHECK(disc.transact([&](QString *e) { return toy->write(Path(), "THREE", "x", {}, QDateTime(), false, e); }, &err) && disc.dirty(),
+        CHECK(disc.transact([&](QString *msg) { return toy->write(Path(), "THREE", "x", {}, QDateTime(), false, msg); }, &err) && disc.dirty(),
               "a change to the first mount");
         r = disc.validateTouched(&per);
         CHECK(r.ok() && r.info == QStringList({"toy: 2 files"}) && per.size() == 2 && per[0].info.size() == 1 && per[1].info.isEmpty(),

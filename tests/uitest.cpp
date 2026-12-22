@@ -1391,9 +1391,9 @@ static void discMapTests() {
             CHECKQ(joined && next == 40960 && hm->runsList()->topLevelItemCount() == runs.size() && two >= 0 && three >= 0 &&
                        runs[two].count == 12 && runs[three].count == 16,
                    QString("%1 runs, end to end: ?WO.BIN's 12 deleted sectors, THREE.BIN's 16").arg(runs.size()));
-            QTreeWidgetItem *row = hm->runsList()->topLevelItem(three);
-            CHECKQ(row && row->text(1) == "16" && row->text(2) == "file" && row->text(4) == "/THREE.BIN", "its row: " + (row ? row->text(0) + " " + row->text(4) : QString()));
-            hm->runsList()->setCurrentItem(row);
+            QTreeWidgetItem *runRow = hm->runsList()->topLevelItem(three);
+            CHECKQ(runRow && runRow->text(1) == "16" && runRow->text(2) == "file" && runRow->text(4) == "/THREE.BIN", "its row: " + (runRow ? runRow->text(0) + " " + runRow->text(4) : QString()));
+            hm->runsList()->setCurrentItem(runRow);
             CHECKQ(hm->grid()->current() == runs[three].first && hm->detailText().contains("/THREE.BIN") && hm->hexText().startsWith("0000  33 33"),
                    "a row clicked: its first sector shown");
             hm->showCell(runs[two].first + 5);
