@@ -441,143 +441,200 @@ QByteArray envelope(const Ctx &c, const QString &cmd, bool ok, bool saved, const
     return QJsonDocument(o).toJson(QJsonDocument::Indented);
 }
 
+// Repeatable output: the clock the programs stamp discs with.
+void clockFromEnvironment() {
+    bool ok = false;
+    const qint64 epoch = qEnvironmentVariable("SOURCE_DATE_EPOCH").toLongLong(&ok);
+    if (ok) dw::setNow(QDateTime::fromSecsSinceEpoch(epoch));
+}
+
+// One run of the program, as its arguments say.
+struct Invocation {
+    QString cmd;
+    const CmdDef *def = nullptr;
+    Parsed opts;                         // the global options and the command's own
+    QString image;                       // the image argument, as typed
+    QStringList pos;                     // the other arguments
+};
+
+// A mistake in the command line: said on standard error, and in the JSON where that is asked for. Exit 2.
+int usageFail(Ctx &c, const QString &msg, const QString &cmd, bool json, const QString &image = QString()) {
+    c.err.code = ExitUsage; c.err.message = msg;
+    if (json) printf("%s", envelope(c, cmd, false, false, Result(), image).constData());
+    fprintf(stderr, "%s%s\n", qPrintable(toolPrefix(c)), qPrintable(msg));
+    return int(ExitUsage);
+}
+
+// Global options that don't go with this command: what is wrong, or nothing.
+QString wrongGlobals(const Ctx &c, const QString &cmd) {
+    const GlobalOpts &g = c.g;
+    if (!g.format.isEmpty() && cmd != "new" && !c.app.options.contains("format-open"))
+        return QString("%1 takes --format only on new").arg(c.app.tool);
+    if (!g.sides.isEmpty() && cmd != "new" && g.sides != "auto" && g.sides != "interleaved" && g.sides != "sequential")
+        return "--sides is auto, interleaved or sequential";
+    if (g.vol.toLower() == "all" && cmd != "ls" && cmd != "info") return "--vol=all is only for ls and info";
+    return QString();
+}
+
+// The argument count, and which argument is the image. False: too few or too many.
+bool takeArguments(Invocation *in) {
+    const QStringList positional = in->opts.positional;
+    const bool isNew = in->cmd == "new", isCopy = in->cmd == "copy";
+    int need = in->def->minPos + (isNew ? 0 : 1);
+    if (isCopy) need = 2;                                      // SRC DEST [PATH...]
+    if (isNew && in->opts.has("list")) need = 0;
+    const int count = positional.size(), most = in->def->maxPos + (isNew ? 0 : 1) + (isCopy ? 1 : 0);
+    if (count < need || (in->def->maxPos >= 0 && count > most)) return false;
+    if (isNew) { in->pos = positional; in->image = positional.value(0); }
+    else if (isCopy) { in->image = positional[1]; in->pos = QStringList{positional[0]} + positional.mid(2); }
+    else { in->image = positional[0]; in->pos = positional.mid(1); }
+    return true;
+}
+
+// Reads the command line into *in and c's global options. False: the run ends here with *exit (a usage error, or
+// --help or --version, already printed).
+bool parseCommandLine(Ctx &c, const QStringList &args, const QVector<CmdDef> &table, Invocation *in, int *exit) {
+    const QVector<OptSpec> globals = globalSpecs(c.app);
+    const bool json = args.contains("--json");                 // (what was asked for, before the options are read)
+    auto fail = [&](const QString &msg) { *exit = usageFail(c, msg, in->cmd, json); return false; };
+    auto print = [&](const QString &text) { printf("%s", qPrintable(text)); *exit = 0; return false; };
+    Parsed lead, after;
+    QStringList rest;
+    QString err;
+    if (!parseLeading(args, globals, &lead, &rest, &err)) return fail(err);
+    if (lead.has("version"))
+        return print(QString("%1 %2 (DiskWranglerCore %3)\n").arg(c.app.tool, c.app.program.version, DW_CORE_VERSION));
+    if (rest.isEmpty()) {
+        if (lead.has("help")) return print(usageText(c.app, table));
+        fprintf(stderr, "%s", qPrintable(usageText(c.app, table)));
+        return fail("no command given");
+    }
+    in->cmd = rest[0];
+    in->def = findCmd(table, in->cmd);
+    if (!in->def) return fail(QString("unknown command '%1' (try --help)").arg(in->cmd));
+    if (!parseArgs(rest.mid(1), globals + in->def->opts, &after, &err)) return fail(err);
+    in->opts = mergeParsed(lead, after);
+    if (in->opts.has("help")) return print(commandHelp(c.app, *in->def));
+    globalsFrom(in->opts, &c.g);
+    return true;
+}
+
+// What the options and arguments say together. False: a usage error, already said, with *exit.
+bool checkCommandLine(Ctx &c, Invocation *in, int *exit) {
+    const QStringList positional = in->opts.positional;
+    auto fail = [&](const QString &msg, const QString &image) {
+        *exit = usageFail(c, msg, in->cmd, c.g.json, image);
+        return false;
+    };
+    const QString wrong = wrongGlobals(c, in->cmd);
+    if (!wrong.isEmpty()) return fail(wrong, QString());
+    if (in->cmd == "get" && !positional.isEmpty() && positional.last() == "-" && c.g.json)
+        return fail("get to '-' (stdout) can't be combined with --json", positional.value(0));
+    if (!takeArguments(in))
+        return fail(QString("usage: %1 %2 %3").arg(c.app.tool, in->def->name, in->def->synopsis), positional.value(0));
+    return true;
+}
+
+// Loaded before anything uses the format library, so that a definition skipped is said whatever the command (new
+// loads them again: no-op).
+bool loadDiskdefs(Ctx &c) {
+    if (c.g.diskdefs.isEmpty()) return true;
+    QString why;
+    QStringList warnings;
+    int code = ExitFailed;
+    const bool ok = c.be()->loadDiskdefs(c.g.diskdefs, &warnings, &why, &code);
+    for (const QString &w : std::as_const(warnings)) c.warn(w);
+    if (!ok) c.fail(code, why);
+    return ok;
+}
+
+// What is known of an image that couldn't be opened: info shows all of it, any command whose disc it is or what it
+// could equally be.
+void describeUnopened(Ctx &c, const Invocation &in, Result *result) {
+    const OpenOutcome &o = c.outcome;
+    if (in.cmd == "info") {
+        fillInfo(c, in.opts, result);
+        if (!c.g.json && !c.g.quiet) infoText(c, *result);     // what was found, and the readings --fs chooses between
+    }
+    if (o.status == OpenOutcome::Foreign)
+        (*result)["owner"] = o.chosen >= 0 ? QJsonValue(otherAppJson(o.verdict.ranked[o.chosen].owner))
+                                           : QJsonValue(QJsonValue::Null);
+    if (o.status == OpenOutcome::Ambiguous)
+        (*result)["candidates"] = QJsonArray{candidateJson(o.verdict.ranked[o.verdict.best]),
+                                             candidateJson(o.verdict.ranked[o.verdict.rival])};
+}
+
+bool openImage(Ctx &c, const Invocation &in, Result *result) {
+    if (!QFileInfo::exists(in.image)) {
+        c.fail(ExitNotFound, QString("%1: no such file").arg(in.image), in.image);
+        return false;
+    }
+    c.outcome = c.be()->open(in.image, c.openOptions());
+    if (c.outcome.status != OpenOutcome::Ok) {
+        c.fail(c.outcome.exitCode(), c.outcome.message);
+        describeUnopened(c, in, result);
+        return false;
+    }
+    c.img = std::move(c.outcome.image);
+    if (!c.g.charset.isEmpty()) c.img->setCharset(c.g.charset);
+    return true;
+}
+
+// The run's one save: the whole disc is checked, then written (a dry run: only checked). A change of side order
+// (convert without OUT) isn't checked first.
+bool saveImage(Ctx &c, const QString &cmd, bool *saved) {
+    if (!c.img || !c.img->dirty()) return true;
+    if (cmd != "convert") {
+        const fs::Report rep = c.img->disc().validateAll();
+        if (!rep.ok()) {
+            c.fail(ExitCheck, "the disc failed its check, so nothing was written: " + rep.errors.join("; "));
+            return false;
+        }
+    }
+    if (c.g.dryRun) return true;
+    QString err;
+    *saved = c.img->save(c.g.backup, &err);
+    if (!*saved) c.fail(ExitSave, err);
+    return *saved;
+}
+
+bool runCommand(Ctx &c, const Invocation &in, const QVector<CmdDef> &table, Result *result) {
+    if (in.cmd == "script") return cmdScript(c, in.opts, in.pos, result, table);
+    return dispatch(c, in.cmd, in.opts, in.pos, result);
+}
+
+// The JSON on standard output, the error and the warnings on standard error.
+void report(const Ctx &c, const Invocation &in, bool ok, bool saved, const Result &result) {
+    if (c.g.json) printf("%s", envelope(c, in.cmd, ok, saved, result, in.image).constData());
+    if (!ok) fprintf(stderr, "%s%s\n", qPrintable(toolPrefix(c)), qPrintable(c.err.message));
+    if (!c.g.json && (!c.g.quiet || !ok))
+        for (const QJsonValue &w : c.warnings)
+            fprintf(stderr, "%swarning: %s\n", qPrintable(toolPrefix(c)), qPrintable(w.toString()));
+    fflush(stdout);
+}
+
 } // namespace
 
 int runCli(int argc, char **argv, const cli::AppInfo &app) {
     using namespace cli;
     QStringList args;
     for (int i = 1; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
-    {   // repeatable output: the clock the programs stamp discs with
-        bool ok = false;
-        const qint64 epoch = qEnvironmentVariable("SOURCE_DATE_EPOCH").toLongLong(&ok);
-        if (ok) dw::setNow(QDateTime::fromSecsSinceEpoch(epoch));
-    }
+    clockFromEnvironment();
     const QVector<CmdDef> table = commandTable(app);
-    const QVector<OptSpec> gspecs = globalSpecs(app);
     Ctx c(app);
-    auto usageFail = [&](const QString &msg, const QString &cmd, bool json, const QString &image) {
-        c.err.code = ExitUsage; c.err.message = msg;
-        if (json) printf("%s", envelope(c, cmd, false, false, Result(), image).constData());
-        fprintf(stderr, "%s%s\n", qPrintable(toolPrefix(c)), qPrintable(msg));
-        return int(ExitUsage);
-    };
-    bool jsonWanted = args.contains("--json");
-    Parsed lead;
-    QStringList rest;
-    QString perr;
-    if (!parseLeading(args, gspecs, &lead, &rest, &perr)) return usageFail(perr, QString(), jsonWanted, QString());
-    if (lead.has("version")) {
-        printf("%s %s (DiskWranglerCore %s)\n", qPrintable(app.tool), qPrintable(app.program.version), DW_CORE_VERSION);
-        return 0;
-    }
-    if (rest.isEmpty()) {
-        if (lead.has("help")) { printf("%s", qPrintable(usageText(app, table))); return 0; }
-        fprintf(stderr, "%s", qPrintable(usageText(app, table)));
-        return usageFail("no command given", QString(), jsonWanted, QString());
-    }
-    const QString cmd = rest[0];
-    const CmdDef *def = findCmd(table, cmd);
-    if (!def) return usageFail(QString("unknown command '%1' (try --help)").arg(cmd), cmd, jsonWanted, QString());
-    QVector<OptSpec> specs = gspecs + def->opts;
-    Parsed after;
-    if (!parseArgs(rest.mid(1), specs, &after, &perr)) return usageFail(perr, cmd, jsonWanted, QString());
-    Parsed p = mergeParsed(lead, after);
-    if (p.has("help")) {
-        printf("%s", qPrintable(commandHelp(app, *def)));
-        return 0;
-    }
-    globalsFrom(p, &c.g);
-    const QStringList positional = p.positional;
-    if (!c.g.format.isEmpty() && cmd != "new" && !app.options.contains("format-open"))
-        return usageFail(QString("%1 takes --format only on new").arg(app.tool), cmd, c.g.json, QString());
-    if (!c.g.sides.isEmpty() && cmd != "new" && c.g.sides != "auto" && c.g.sides != "interleaved" && c.g.sides != "sequential")
-        return usageFail("--sides is auto, interleaved or sequential", cmd, c.g.json, QString());
-    if (c.g.vol.toLower() == "all" && cmd != "ls" && cmd != "info")
-        return usageFail("--vol=all is only for ls and info", cmd, c.g.json, QString());
-    if (cmd == "get" && positional.size() >= 1 && positional.last() == "-" && c.g.json)
-        return usageFail("get to '-' (stdout) can't be combined with --json", cmd, true, positional.value(0));
-
-    // the argument count, and which positional is the image
-    QStringList pos;
-    QString imageArg;
-    const bool isNew = cmd == "new", isCopy = cmd == "copy";
-    int need = def->minPos + (isNew ? 0 : 1);
-    if (isCopy) need = 2;                                      // SRC DEST [PATH...]
-    if (isNew && p.has("list")) need = 0;
-    const int count = positional.size();
-    if (count < need || (def->maxPos >= 0 && count > def->maxPos + (isNew ? 0 : 1) + (isCopy ? 1 : 0)))
-        return usageFail(QString("usage: %1 %2 %3").arg(app.tool, def->name, def->synopsis), cmd, c.g.json, positional.value(0));
-    if (isNew) { pos = positional; imageArg = positional.value(0); }
-    else if (isCopy) { imageArg = positional[1]; pos = QStringList{positional[0]} + positional.mid(2); }
-    else { imageArg = positional[0]; pos = positional.mid(1); }
-    c.imagePath = imageArg;
+    Invocation in;
+    int exit = ExitOk;
+    if (!parseCommandLine(c, args, table, &in, &exit) || !checkCommandLine(c, &in, &exit)) return exit;
+    c.imagePath = in.image;
 
     Result result;
-    bool ok = true, saved = false;
-    if (!c.g.diskdefs.isEmpty()) {          // loaded before anything uses the format library, so that a definition
-        QString why;                        // skipped is said whatever the command (new loads them again: no-op)
-        QStringList warnings;
-        int code = ExitFailed;
-        ok = app.backend->loadDiskdefs(c.g.diskdefs, &warnings, &why, &code);
-        for (const QString &w : std::as_const(warnings)) c.warn(w);
-        if (!ok) c.fail(code, why);
-    }
-    if (ok && !isNew) {
-        if (!QFileInfo::exists(imageArg)) {
-            c.fail(ExitNotFound, QString("%1: no such file").arg(imageArg), imageArg);
-            ok = false;
-        } else {
-            c.outcome = app.backend->open(imageArg, c.openOptions());
-            if (c.outcome.status == OpenOutcome::Ok) c.img = std::move(c.outcome.image);
-            else {
-                c.fail(c.outcome.exitCode(), c.outcome.message);
-                ok = false;
-                if (cmd == "info") {
-                    fillInfo(c, p, &result);
-                    if (!c.g.json && !c.g.quiet) infoText(c, result);          // what was found, and the readings --fs chooses between
-                }
-                if (c.outcome.status == OpenOutcome::Foreign && c.outcome.chosen >= 0) {
-                    result["owner"] = otherAppJson(c.outcome.verdict.ranked[c.outcome.chosen].owner);
-                } else if (c.outcome.status == OpenOutcome::Foreign) {
-                    result["owner"] = QJsonValue(QJsonValue::Null);
-                }
-                if (c.outcome.status == OpenOutcome::Ambiguous) {
-                    QJsonArray two;
-                    two.append(candidateJson(c.outcome.verdict.ranked[c.outcome.verdict.best]));
-                    two.append(candidateJson(c.outcome.verdict.ranked[c.outcome.verdict.rival]));
-                    result["candidates"] = two;
-                }
-            }
-        }
-    }
-    if (ok && c.img && !c.g.charset.isEmpty()) c.img->setCharset(c.g.charset);
-    if (ok) {
-        if (cmd == "script") ok = cmdScript(c, p, pos, &result, table);
-        else ok = dispatch(c, cmd, p, pos, &result);
-    }
-    if (ok && c.img && cmd != "convert" && c.img->dirty()) {
-        const fs::Report rep = c.img->disc().validateAll();
-        if (!rep.ok()) {
-            c.fail(ExitCheck, "the disc failed its check, so nothing was written: " + rep.errors.join("; "));
-            ok = false;
-        } else if (!c.g.dryRun) {
-            QString err;
-            if (!c.img->save(c.g.backup, &err)) { c.fail(ExitSave, err); ok = false; }
-            else saved = true;
-        }
-    } else if (ok && c.img && cmd == "convert" && c.img->dirty()) {            // an in-place change of side order
-        if (!c.g.dryRun) {
-            QString err;
-            if (!c.img->save(c.g.backup, &err)) { c.fail(ExitSave, err); ok = false; } else saved = true;
-        }
-    }
+    const bool isNew = in.cmd == "new";                        // it makes and writes its file itself
+    bool saved = false;
+    const bool ok = loadDiskdefs(c) && (isNew || openImage(c, in, &result)) && runCommand(c, in, table, &result) &&
+                    saveImage(c, in.cmd, &saved);
     if (!ok && c.img) c.img->disc().revert();
     if (isNew && ok && !c.g.dryRun) saved = true;
-    if (c.g.json) printf("%s", envelope(c, cmd, ok, saved, result, imageArg).constData());
-    if (!ok) fprintf(stderr, "%s%s\n", qPrintable(toolPrefix(c)), qPrintable(c.err.message));
-    if (!c.g.quiet || !ok)
-        for (const QJsonValue &w : std::as_const(c.warnings)) if (!c.g.json) fprintf(stderr, "%swarning: %s\n", qPrintable(toolPrefix(c)), qPrintable(w.toString()));
-    fflush(stdout);
+    report(c, in, ok, saved, result);
     return ok ? 0 : c.err.code;
 }
 
