@@ -17,6 +17,8 @@
  */
 #pragma once
 
+#include <QFile>
+#include <QFileInfo>
 #include <QString>
 #include <QStringList>
 
@@ -36,6 +38,18 @@ inline QString hostSafeName(const QString &n) {
     if (s.isEmpty() || s == "." || s == "..") s = "_" + s;
     while (s.endsWith('.') || s.endsWith(' ')) s[s.size() - 1] = '_';
     return s;
+}
+
+// Is there anything of this name on the host? A broken symbolic link counts, which QFileInfo::exists says isn't there.
+inline bool hostNameTaken(const QString &path) {
+    const QFileInfo there(path);
+    return there.exists() || there.isSymLink();
+}
+
+// Before a file is written at path: a broken symbolic link there is removed, or the file would be made where it points.
+// A link to a file that exists is left, and written through, as cp does.
+inline void clearBrokenLink(const QString &path) {
+    if (!QFileInfo::exists(path) && hostNameTaken(path)) QFile::remove(path);
 }
 
 } // namespace dw

@@ -31,6 +31,7 @@
 #include <memory>
 
 #include <diskwrangler/cli/output.h>
+#include <diskwrangler/xfer/hostname.h>
 
 namespace dw {
 namespace cli {
@@ -166,7 +167,7 @@ bool StagedFiles::write(Ctx &c, const QVector<TransferItem> &items, const xfer::
 bool checkClashes(Ctx &c, const Parsed &p, StagedFiles *s) {
     for (const QString &f : std::as_const(s->files)) {
         const QString dest = s->destination(f);
-        if (!QFileInfo::exists(dest) && !QFileInfo(dest).isSymLink()) continue;
+        if (!hostNameTaken(dest)) continue;
         if (p.has("skip")) { s->skipped.insert(f); continue; }
         if (!p.has("replace")) {
             c.fail(ExitConflict, QString("%1 exists: use --replace or --skip").arg(QDir::toNativeSeparators(dest)), f);
@@ -190,8 +191,7 @@ bool makeEmptyDirs(Ctx &c, const StagedFiles &s) {
 bool moveIntoPlace(Ctx &c, const StagedFiles &s, const QString &file) {
     const QString dest = s.destination(file);
     QDir().mkpath(QFileInfo(dest).absolutePath());
-    const QFileInfo there(dest);
-    if (there.exists() || there.isSymLink()) QFile::remove(dest);      // a broken link doesn't "exist"
+    if (hostNameTaken(dest)) QFile::remove(dest);
     if (QFile::rename(s.staged(file), dest)) return true;
     c.fail(ExitFailed, QString("cannot write %1").arg(dest));
     return false;

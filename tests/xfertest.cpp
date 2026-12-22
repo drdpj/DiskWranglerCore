@@ -118,6 +118,20 @@ int main(int argc, char **argv) {
         CHECK(slurp(out + "/Elite").size() == 3000 && slurp(out + "/Games/ReadMe") == "hi\r" && slurp(out + "/Games/readme_2") == "again", "files and a folder, a clash inside it made unique");
         CHECK(QFileInfo(out + "/Elite").lastModified() == QDateTime(QDate(1987, 3, 4), QTime(5, 6, 7)), "the file date is set");
         CHECK(j.size() == 6, "one JSON item per file and folder");
+#ifdef Q_OS_UNIX
+        // names already there that are symbolic links, one to nothing and one to a file (deliberate change 24)
+        const QString links = tmp.path() + "/links", nowhere = tmp.path() + "/nowhere", real = tmp.path() + "/real";
+        QDir().mkpath(links);
+        { QFile f(real); CHECK(f.open(QIODevice::WriteOnly) && f.write("old") == 3, "a file to link to"); }
+        QFile::link(nowhere, links + "/BROKEN");
+        QFile::link(real, links + "/WORKING");
+        QStringList linkErrors;
+        QJsonArray lj;
+        writeHost({file("BROKEN", "one"), file("WORKING", "two")}, links, HostPolicy(), nullptr, &lj, &linkErrors);
+        CHECK(linkErrors.isEmpty() && !QFileInfo(links + "/BROKEN").isSymLink() && slurp(links + "/BROKEN") == "one" &&
+                  !QFileInfo::exists(nowhere), "a broken link is replaced by the file, nothing written where it pointed");
+        CHECK(QFileInfo(links + "/WORKING").isSymLink() && slurp(real) == "two", "a working link is written through");
+#endif
         QByteArray doc = makeJson(j, out, "test.img", "adfs", "Test");
         QJsonObject o = QJsonDocument::fromJson(doc).object();
         CHECK(o["format"] == "retro-files" && o["version"] == 1 && o["generator"] == "Test" && o["source"].toObject().value("filesystem") == "adfs" && o["source"].toObject().value("image") == "test.img", "document header");

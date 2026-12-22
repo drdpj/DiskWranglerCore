@@ -90,6 +90,7 @@ static void writeOne(const TransferItem &x, const QString &absDir, const QString
         return;
     }
     const QByteArray data = policy.content(x);
+    clearBrokenLink(abs);
     QFile f(abs);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(data) != data.size()) {
         errors->append(QString("%1: %2").arg(label, f.errorString()));
