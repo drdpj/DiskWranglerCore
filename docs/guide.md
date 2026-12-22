@@ -253,10 +253,11 @@ program reports neither: its import does). The program shows each in its own wor
 
     dw::ui::beforeApplication("cpmdiskwrangler");
     QApplication app(argc, argv);
-    dw::ui::setUpApplication("cpmdiskwrangler", APP_VERSION, appIcon());
+    dw::ui::setUpApplication("cpmdiskwrangler", APP_VERSION, dw::ui::drawnIcon(floppyIconImage));
     return dw::ui::runWindows<MainWindow>(app, argc, argv);
 
-The program id names its settings, its desktop file and its drag folders (`xfer::dragDirPrefix`).
+`floppyIconImage(size)` is the program's own drawing of its icon. The program id names its settings, its desktop
+file and its drag folders (`xfer::dragDirPrefix`).
 
 The tests reach a window through the kit too (`document()`, `pane(group)`, `openFile`, `DiscWindow::all()`); set
 `DiscWindow::autoAnswer` so that questions take their first answer and messages go to the status line.

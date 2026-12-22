@@ -22,7 +22,7 @@
 //     int main(int argc, char *argv[]) {
 //         dw::ui::beforeApplication("cpmdiskwrangler");
 //         QApplication app(argc, argv);
-//         dw::ui::setUpApplication("cpmdiskwrangler", APP_VERSION, appIcon());
+//         dw::ui::setUpApplication("cpmdiskwrangler", APP_VERSION, dw::ui::drawnIcon(floppyIconImage));
 //         ... anything of the program's own (CP/M Disk Wrangler: the extra diskdefs files)
 //         return dw::ui::runWindows<MainWindow>(app, argc, argv);
 //     }
@@ -31,6 +31,7 @@
 
 #include <QApplication>
 #include <QIcon>
+#include <QImage>
 #include <QString>
 
 #include <diskwrangler/app/fileopen.h>
@@ -49,6 +50,10 @@ void beforeApplication(const QString &programId);
 // <id>.desktop, where Linux docks take the icon and name from), the window icon every window and dialog inherits, and
 // the drag folders a crash left behind removed (older than a day).
 void setUpApplication(const QString &programId, const QString &version, const QIcon &icon);
+
+// A program's icon from its drawing: draw(size) is a square picture that many pixels wide, called for each size the
+// desktops ask for (core v1.14.0).
+QIcon drawnIcon(QImage (*draw)(int size));
 
 // Then the windows: files opened from the macOS Finder (FileOpen::FileOpenFilter<W>), the first window, each image
 // named on the command line opened in its own window (the first in that one), and the event loop.

@@ -55,5 +55,11 @@ void setUpApplication(const QString &programId, const QString &version, const QI
     xfer::cleanStale(xfer::dragDirPrefix(programId));   // drag folders left behind by a crash
 }
 
+QIcon drawnIcon(QImage (*draw)(int size)) {
+    QIcon icon;
+    for (int size : {16, 20, 24, 32, 48, 64, 128, 256}) icon.addPixmap(QPixmap::fromImage(draw(size)));
+    return icon;
+}
+
 } // namespace ui
 } // namespace dw

@@ -1693,6 +1693,15 @@ static void startupTests() {
               QCoreApplication::applicationVersion() == "9.8.7" && QGuiApplication::desktopFileName() == "uitestprog" &&
               !QApplication::windowIcon().isNull(),
           "names, version, desktop file, icon");
+    const QIcon drawn = dw::ui::drawnIcon([](int size) {
+        QImage m(size, size, QImage::Format_ARGB32_Premultiplied);
+        m.fill(QColor(size % 256, 1, 2));
+        return m;
+    });
+    bool own = drawn.availableSizes().size() == 8;
+    for (int s : {16, 20, 24, 32, 48, 64, 128, 256})
+        own = own && drawn.pixmap(s, s).toImage().pixelColor(0, 0) == QColor(s % 256, 1, 2);
+    CHECK(own, "the icon: a drawing of its own at each of 8 sizes");
 #ifdef Q_OS_UNIX
     CHECK(!QFileInfo::exists(stale) && QFileInfo::exists(fresh), "drag folders older than a day removed, recent ones kept");
 #endif
