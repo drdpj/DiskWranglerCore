@@ -16,6 +16,7 @@ HEADERS += $$PWD/diskwrangler/app/appinfo.h \
            $$PWD/diskwrangler/cli/context.h \
            $$PWD/diskwrangler/cli/output.h
 SOURCES += $$PWD/diskwrangler/cli/args.cpp \
+           $$PWD/diskwrangler/cli/commands_read.cpp \
            $$PWD/diskwrangler/cli/context.cpp \
            $$PWD/diskwrangler/cli/commands.cpp \
            $$PWD/diskwrangler/cli/output.cpp

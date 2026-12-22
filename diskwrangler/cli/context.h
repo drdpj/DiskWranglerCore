@@ -119,5 +119,14 @@ bool lettersOption(Ctx &c, const Parsed &p, ImportOptions *o);
 bool runImport(Ctx &c, const VolRef &dest, QVector<TransferItem> &items, const QStringList &froms, const Path &dir,
                const ImportOptions &io, Result *res);
 
+// ---------------------------------------------------------------------------------------------- the commands
+
+bool cmdInfo(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdCheck(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdLs(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+// info's result and its text, for a disc that could not be opened too
+void fillInfo(Ctx &c, const Parsed &p, Result *res);
+void infoText(Ctx &c, const Result &res);
+
 } // namespace cli
 } // namespace dw
