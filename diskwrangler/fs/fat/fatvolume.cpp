@@ -200,7 +200,7 @@ QVector<fs::Deleted> FsVolume::deleted() const {
     for (fs::Deleted &d : l) {
         const QString p = displayPath(d.dir.child(d.name));
         const int n = ++seen[p.toUpper()];
-        d.text = n == 1 ? p : QString("%1 (%2)").arg(p).arg(n);
+        d.text = n == 1 ? p : QString("%1 (%2)").arg(p, QString::number(n));
     }
     return l;
 }

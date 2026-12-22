@@ -172,7 +172,8 @@ bool parseAttrValue(const fs::AttrSpec &s, const QString &text, QVariant *out, Q
         bool ok = false;
         const qulonglong n = h.isEmpty() ? 0 : h.toULongLong(&ok, 16);
         if (h.isEmpty() || !ok || (s.bits < 32 && n >> s.bits)) {
-            *err = QString("%1: '%2' is not a hexadecimal number of at most %3 bits").arg(s.key, text).arg(s.bits);
+            *err = QString("%1: '%2' is not a hexadecimal number of at most %3 bits")
+                       .arg(s.key, text, QString::number(s.bits));
             return false;
         }
         *out = quint32(n);

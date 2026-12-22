@@ -636,7 +636,7 @@ UndeleteDialog::UndeleteDialog(QWidget *parent, const fs::Volume *vol, const fs:
     setWindowTitle("Undelete");
     auto *v = new QVBoxLayout(this);
     v->setSizeConstraint(QLayout::SetFixedSize);
-    QString what = QString("Restores the deleted file %1 (%2 bytes)").arg(d.text).arg(d.size);
+    QString what = QString("Restores the deleted file %1 (%2 bytes)").arg(d.text, QString::number(d.size));
     what += d.dir.isRoot() || d.askUser ? QString(".") : QString(" in %1.").arg(vol->displayPath(d.dir));
     what += " Every sector it needs is still free.";
     auto *intro = new QLabel(what);

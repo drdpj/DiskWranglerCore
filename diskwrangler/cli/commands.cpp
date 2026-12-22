@@ -1642,7 +1642,8 @@ bool cmdUndelete(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         for (int i = 0; i < l.size(); ++i)
             if (l[i].name.compare(want, cs) == 0) { if (!n++) found = i; }
         if (n > 1) {
-            c.fail(ExitUsage, QString("%1: %2 deleted files have this name; name one as ls --deleted does").arg(pos.value(0)).arg(n));
+            c.fail(ExitUsage, QString("%1: %2 deleted files have this name; name one as ls --deleted does")
+                                  .arg(pos.value(0), QString::number(n)));
             return false;
         }
     }

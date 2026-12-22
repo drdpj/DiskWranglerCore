@@ -482,7 +482,8 @@ bool Volume::addFileInner(quint32 dir, const QString &name, const QByteArray &da
     QVector<quint32> ch;
     if (!alloc(n, &ch)) {
         *err = QString("not enough free space on the DOS volume for '%1' (needs %2 KB, %3 KB free)")
-                   .arg(name).arg((quint64(n) * cb + 1023) / 1024).arg(quint64(freeClusters()) * cb / 1024);
+                   .arg(name, QString::number((quint64(n) * cb + 1023) / 1024),
+                        QString::number(quint64(freeClusters()) * cb / 1024));
         return false;
     }
     if (n && !writeChain(ch, data, err)) return false;
@@ -655,9 +656,9 @@ Report Volume::check() {
     m_lost = lost;
     if (lost) r.warnings << QString("%1 clusters are marked in use but belong to no file (lost space)").arg(lost);
     r.info << QString("DOS volume%1: %2 files, %3 directories, %4 of %5 clusters free (%6, %7-byte clusters)")
-                  .arg(m_label.isEmpty() ? QString() : " '" + m_label + "'")
-                  .arg(files).arg(dirs - 1).arg(m_clusters - used - bad).arg(m_clusters)
-                  .arg(m_fat16 ? "FAT16" : "FAT12").arg(clusterBytes());
+                  .arg(m_label.isEmpty() ? QString() : " '" + m_label + "'",
+                       QString::number(files), QString::number(dirs - 1), QString::number(m_clusters - used - bad),
+                       QString::number(m_clusters), m_fat16 ? "FAT16" : "FAT12", QString::number(clusterBytes()));
     return r;
 }
 

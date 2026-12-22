@@ -1495,6 +1495,13 @@ static void undeleteTests() {
                 name->setText("DONE.TXT");
                 CHECKQ(ok->isEnabled() && dlg.attrs().isEmpty() && !dlg.findChild<QSpinBox *>(), "no user number for FAT");
             }
+            fs::Deleted percent = l[0];
+            percent.text = "/?ONE%2.TXT";
+            ui::UndeleteDialog dp(&w, v, percent);
+            const auto labels = dp.findChildren<QLabel *>();
+            const QString restores = "Restores the deleted file /?ONE%2.TXT (" + QString::number(percent.size) + " bytes)";
+            CHECKQ(!labels.isEmpty() && labels[0]->text().startsWith(restores),
+                   "a name holding %2 is shown as it is");
             fs::Deleted cpm = l[0];
             cpm.askName = false;
             cpm.askUser = true;

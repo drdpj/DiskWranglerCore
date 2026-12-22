@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <unistd.h>
 #include <diskwrangler/cli/cli.h>
+#include <diskwrangler/cli/output.h>
 #include <diskwrangler/device/linear.h>
 #include <diskwrangler/fs/fat/fatprobe.h>
 #include <diskwrangler/fs/fat/fatvolume.h>
@@ -720,6 +721,46 @@ int main(int argc, char **argv) {
         const QByteArray before = digest(m);
         r = dwcli({"--json", "undelete", m, "/?WO.BIN", "--as=TWO.BIN"});
         CHECK(r.exit == 1 && msg(r).contains("now part of /SUB/BIG.BIN") && digest(m) == before, "refused, naming the sectors, the image unchanged: " + msg(r));
+    }
+
+    printf("names holding %%1 to %%9 come out as they are in messages (core v1.13.2)\n");
+    {
+        const QString m = d + "/percent.img";
+        auto msg = [](const Run &r) { return r.json["error"].toObject().value("message").toString(); };
+        dwcli({"new", m, "--format=pc720"});
+        Run r = dwcli({"title", m, "L%1%4"});
+        CHECK(r.exit == 0, "a label: " + QString(r.err));
+        r = dwcli({"--json", "check", m});
+        const QString info = r.json["result"].toObject().value("info").toArray().at(0).toString();
+        CHECK(info == "DOS volume 'L%1%4': 0 files, 0 directories, 713 of 713 clusters free "
+                      "(FAT12, 1024-byte clusters)",
+              "check: " + info);
+        spit(d + "/h/N%1%3.TXT", QByteArray(800 * 1024, 'n'));
+        r = dwcli({"--json", "put", m, d + "/h/N%1%3.TXT", "/"});
+        CHECK(msg(r).contains("not enough free space on the DOS volume for 'N%1%3.TXT' (needs 800 KB, 713 KB free)"),
+              "a file too large: " + msg(r));
+        spit(d + "/h/AB%2.TXT", "one");
+        spit(d + "/h/CB%2.TXT", "two");
+        dwcli({"put", m, d + "/h/AB%2.TXT", d + "/h/CB%2.TXT", "/"});
+        dwcli({"rm", m, "/AB%2.TXT", "/CB%2.TXT"});
+        r = dwcli({"ls", m, "--deleted"});
+        CHECK(r.out.contains("\n/?B%2.TXT ") && r.out.contains("\n/?B%2.TXT (2)  "), "ls --deleted: " + QString(r.out));
+        dwcli({"mkdir", m, "/S1", "/S2"});
+        spit(d + "/h/D%2.TXT", "three");
+        for (const char *dir : {"/S1", "/S2"}) dwcli({"put", m, d + "/h/D%2.TXT", dir});
+        dwcli({"rm", m, "/S1/D%2.TXT", "/S2/D%2.TXT"});
+        r = dwcli({"--json", "undelete", m, "?%2.TXT", "--as=X.TXT"});
+        CHECK(r.exit == 2 && msg(r) == "?%2.TXT: 2 deleted files have this name; name one as ls --deleted does",
+              "a name two deleted files have: " + msg(r));
+        fs::AttrSpec hex;
+        hex.key = "load";
+        hex.type = fs::AttrSpec::Hex;
+        hex.bits = 16;
+        QVariant v;
+        QString why;
+        CHECK(!cli::parseAttrValue(hex, "%3", &v, &why) &&
+                  why == "load: '%3' is not a hexadecimal number of at most 16 bits",
+              "a value that isn't hexadecimal: " + why);
     }
 
     printf(failures ? "\n%d FAILED\n" : "\nall ok\n", failures);

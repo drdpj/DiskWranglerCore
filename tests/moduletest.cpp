@@ -605,6 +605,24 @@ int main(int argc, char **argv) {
               "and written back as it was: " + err + why);
     }
 
+    printf("DFS: a name and a title holding %%1 to %%9 are shown as they are\n");
+    {
+        const QString path = d + "/percent.ssd";
+        spit(path, catalogue(400, "T%1%5").leftJustified(400 * 256, '\0'));
+        device::Container c;
+        CHECK(c.open(path, &err), "open: " + err);
+        device::Linear lin(&c);
+        dfs::Disc disc;
+        dfs::Layout lay;
+        lay.sectorsPerSide = 400;
+        CHECK(disc.attach(&lin, 400 * 256, 0, lay, &err) && disc.title() == "T%1%5", "attach: " + err);
+        const QStringList info = disc.check().info;
+        CHECK(info.contains("DFS drive 0 'T%1%5': 0 files, 398 of 400 sectors free"), "check: " + info.join("; "));
+        CHECK(!disc.addFile('$', "A%1%3", QByteArray(500 * 256, 'x'), 0, 0, false, false, &err) &&
+                  err == "not enough contiguous free space on the DFS disc for 'A%1%3' (needs 500 sectors; "
+                         "largest free block 398, total free 398)", "a file too large: " + err);
+    }
+
     printf("Step 6b: a FAT floppy: Disc::transact is the only rollback, and reload() is faithful\n");
     {
         QByteArray img(737280, 0);
