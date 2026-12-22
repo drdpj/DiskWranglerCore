@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
     printf("usage, version, new\n");
     {
         Run r = dwcli({"--version"});
-        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.11.0)"), "--version: " + QString(r.out.trimmed()));
+        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.12.0)"), "--version: " + QString(r.out.trimmed()));
         r = dwcli({"rm", "--help"});
         CHECK(r.exit == 0 && r.out.startsWith("usage: clitest rm IMAGE PATH...") && r.out.contains("\noptions: -r, --recursive  --force\n"),
               "rm --help lists its options: " + QString(r.out));
@@ -336,6 +336,10 @@ int main(int argc, char **argv) {
     {
         Run r = dwcli({"mkdir", img, "A/B/C", "-p"});
         CHECK(r.exit == 0, "mkdir -p: " + QString(r.err));
+        r = dwcli({"get", img, "A", d + "/dryget", "--dry-run"});
+        CHECK(r.exit == 0 && !QFileInfo::exists(d + "/dryget"), "get --dry-run makes nothing, not even the folder: " + QString(r.err));
+        r = dwcli({"get", img, "A", d + "/emptyget"});
+        CHECK(r.exit == 0 && QFileInfo(d + "/emptyget/A/B/C").isDir(), "get keeps a directory with nothing in it: " + QString(r.err));
         r = dwcli({"mv", img, "HELLO.TXT", "A/HI.TXT"});
         CHECK(r.exit == 0 || r.exit == 6, "mv (FAT has no moves between directories: exit 6 is the answer there): " + QString::number(r.exit));
         r = dwcli({"mv", img, "A", "Z"});

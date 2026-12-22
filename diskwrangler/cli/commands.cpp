@@ -29,9 +29,11 @@
 #include <QRegularExpression>
 #include <QHash>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QUuid>
 #include <algorithm>
 #include <cstdio>
+#include <memory>
 
 #include <diskwrangler/app/clock.h>
 #include <diskwrangler/cli/args.h>
@@ -757,6 +759,15 @@ bool collectFiles(const QString &dir, const QString &rel, QStringList *out) {
     return true;
 }
 
+// The folders in dir with nothing in them.
+void collectEmptyDirs(const QString &dir, const QString &rel, QStringList *out) {
+    for (const QFileInfo &f : QDir(dir).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name)) {
+        const QString r = rel.isEmpty() ? f.fileName() : rel + "/" + f.fileName();
+        if (QDir(f.absoluteFilePath()).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden)) out->append(r);
+        else collectEmptyDirs(f.absoluteFilePath(), r, out);
+    }
+}
+
 bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     VolRef r;
     if (!resolveVol(c, c.img.get(), p.value("vol", c.g.vol), false, &r)) return false;
@@ -802,8 +813,11 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
 
     // written into a staging folder inside hostDir, then moved, so that nothing is touched when a name is taken
     const bool replace = p.has("replace"), skip = p.has("skip");
-    QDir().mkpath(hostDir);
-    const QString stage = QDir(hostDir).filePath(".dwcli-" + QUuid::createUuid().toString(QUuid::Id128).left(10));
+    // (a dry run writes nothing there: its staging folder is a temporary one)
+    std::unique_ptr<QTemporaryDir> dry(c.g.dryRun ? new QTemporaryDir : nullptr);
+    if (dry && !dry->isValid()) { c.fail(ExitFailed, "cannot create a temporary folder: " + dry->errorString()); return false; }
+    if (!c.g.dryRun) QDir().mkpath(hostDir);
+    const QString stage = QDir(dry ? dry->path() : hostDir).filePath(".dwcli-" + QUuid::createUuid().toString(QUuid::Id128).left(10));
     QStringList top, errors;
     QJsonArray jsonItems;
     xfer::writeHost(items, stage, *policy, &top, &jsonItems, &errors);
@@ -825,7 +839,16 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         if (f.endsWith(".inf", Qt::CaseInsensitive) && skipped.contains(f.left(f.size() - 4))) skipped.insert(f);
     QJsonArray written;
     QVector<Change> changes;
-    int nth = 0;
+    if (!c.g.dryRun) {
+        QStringList empty;
+        collectEmptyDirs(stage, QString(), &empty);
+        for (const QString &f : empty)
+            if (!QDir().mkpath(QDir(hostDir).filePath(f))) {
+                QDir(stage).removeRecursively();
+                c.fail(ExitFailed, QString("cannot create the folder %1").arg(QDir::toNativeSeparators(QDir(hostDir).filePath(f))));
+                return false;
+            }
+    }
     for (const QString &f : files) {
         const QString dest = QDir(hostDir).filePath(f);
         const bool sidecar = f.endsWith(".inf", Qt::CaseInsensitive) && files.contains(f.left(f.size() - 4));
@@ -850,7 +873,6 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         w["sidecar"] = sidecar;
         written.append(w);
         changes << makeChange("add", r, f, from, sidecar ? "sidecar" : QString());
-        ++nth;
     }
     QString manifest;
     if (p.has("manifest") && !c.g.dryRun) {
@@ -872,8 +894,6 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     o["written"] = written;
     o["manifest"] = manifest.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(manifest);
     *res = o;
-    Q_UNUSED(nth);
-    Q_UNUSED(top);
     if (!c.g.json && !c.g.quiet) for (const QJsonValue &w : written) printf("%s\n", qPrintable(w.toObject()["host"].toString()));
     return true;
 }

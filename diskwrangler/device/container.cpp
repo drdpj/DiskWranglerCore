@@ -214,6 +214,7 @@ QByteArray Container::rawFileBytes(qint64 off, qint64 len) const {
     QByteArray out;
     if (m_kind != Kind::Raw || off < 0 || len <= 0 || !m_rawFile || off >= m_fileBacked) return out;
     len = qMin(len, m_fileBacked - off);
+    if (off + len <= m_ahead.size()) return m_ahead.mid(int(off), int(len));
     if (!m_rawFile->seek(off)) return out;
     return m_rawFile->read(len);
 }

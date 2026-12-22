@@ -185,6 +185,20 @@ public:
     qint64 rawFileSize() const { return m_rawFileSize; }
     QByteArray rawBytes() const;                             // the whole file as stored (no staged writes)
     QByteArray rawFileBytes(qint64 off, qint64 len) const;   // part of it; short if the file ends first
+    // A raw file of up to max bytes kept in memory while this object lives, for code that reads the same bytes over and
+    // over (working out a disc's format). Only for the while: what is read must be what the file holds when it is saved.
+    class ReadAhead {
+    public:
+        explicit ReadAhead(Container *c, qint64 max = 8 * 1024 * 1024) : m_c(c) {
+            if (c->m_kind == Kind::Raw && c->m_ahead.isNull() && c->m_fileBacked <= max) c->m_ahead = c->rawFileBytes(0, c->m_fileBacked);
+            else m_c = nullptr;
+        }
+        ~ReadAhead() { if (m_c) m_c->m_ahead = QByteArray(); }
+        ReadAhead(const ReadAhead &) = delete;
+        ReadAhead &operator=(const ReadAhead &) = delete;
+    private:
+        Container *m_c;
+    };
     // Gives a raw file its tracks. A short image reads as filled with E5 (CP/M's blank) up to the layout's size.
     bool setRawLayout(const RawLayout &l, QString *err);
     RawLayout rawLayout() const { return m_layout; }
@@ -302,6 +316,7 @@ private:
     QByteArray m_file;                                   // the file as opened (not for raw files)
     std::shared_ptr<QFile> m_rawFile;                    // raw files: open read-only; null for a new blank disc
     qint64 m_rawFileSize = 0;                            // raw: the file's size (a new blank disc: its size)
+    QByteArray m_ahead;                                  // raw: the file's bytes, while a ReadAhead lives
     qint64 m_fileBacked = 0;                             // raw: how many of those bytes are in the file
     qint64 m_padSize = 0;
     char m_padByte = char(0xE5);

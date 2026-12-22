@@ -65,6 +65,7 @@ bool Container::parseImd(const QByteArray &b, QString *err) {
         if (head & 0x40) { hmap = b.mid(i, ns); i += ns; }
         QVector<int> sizes(ns, 128 << (sz == 0xFF ? 0 : sz));
         if (sz == 0xFF) {
+            if (i + 2 * ns > b.size()) { *err = "ImageDisk file is truncated (maps)"; return false; }
             for (int k = 0; k < ns; ++k) sizes[k] = u16(b, i + 2 * k);
             i += 2 * ns;
         }
@@ -179,6 +180,10 @@ bool Container::parseDsk(const QByteArray &b, QString *err) {
             t.dskFill = quint8(b[off + 0x17]);
             int hdrLen = qMax(0x100, ((0x18 + 8 * ns) + 255) / 256 * 256);
             int data = off + hdrLen;
+            if (off + 0x18 + 8 * ns > b.size()) {
+                *err = QString("DSK track block for cylinder %1 head %2 is cut short").arg(c).arg(h);
+                return false;
+            }
             for (int k = 0; k < ns; ++k) {
                 int si = off + 0x18 + 8 * k;
                 Sector s;
@@ -405,9 +410,10 @@ bool Container::parseTd0(const QByteArray &file, QString *err) {
                     p += 2;
                     if (len == 0) { d += b.mid(p, rep); p += rep; }
                     else {
+                        if (len > 13) { *err = "TeleDisk sector data is not valid"; return false; }   // a sector is 8192 bytes at most
                         int unit = 1 << len;
                         QByteArray pat = b.mid(p, unit);
-                        for (int j = 0; j < rep; ++j) d += pat;
+                        for (int j = 0; j < rep && d.size() < s.size; ++j) d += pat;
                         p += unit;
                     }
                 }

@@ -375,6 +375,56 @@ int main(int argc, char **argv) {
         CHECK(single.storedLayout(&sl, &err) && sl.t0sectrk == 0 && single.storedSize() == 2 * 18 * 256, "one cylinder: its own shape");
     }
 
+    printf("damaged files are refused, never read past their end (run under -fsanitize=address to be sure)\n");
+    {
+        Container c;
+        // ImageDisk: one track whose sector size table (size code FF) the file ends before
+        QByteArray imd = QByteArray("IMD 1.18: test\r\n") + char(0x1A);
+        imd += QByteArray::fromHex("05000009ff") + QByteArray::fromHex("010203040506070809");
+        spit(d + "/cut.imd", imd);
+        CHECK(!c.open(d + "/cut.imd", &err) && err.contains("truncated"), "ImageDisk cut short in its size table: " + err);
+        // DSK: a track block with the most sectors it can claim, in a file that ends after its header
+        for (const char *sig : {"EXTENDED CPC DSK File\r\nDisk-Info\r\n", "MV - CPCEMU Disk-File\r\nDisk-Info\r\n"}) {
+            QByteArray k(256, '\0');
+            k.replace(0, int(qstrlen(sig)), sig);
+            k[0x30] = 1; k[0x31] = 1; k[0x33] = 1; k[0x34] = 1;
+            QByteArray tb(0x18, '\0');
+            tb.replace(0, 12, "Track-Info\r\n");
+            tb[0x14] = 1; tb[0x15] = char(0xFF);
+            spit(d + "/cut.dsk", k + tb);
+            CHECK(!c.open(d + "/cut.dsk", &err) && err.contains("cut short"), "DSK cut short in its sector list: " + err);
+        }
+        // TeleDisk: a repeated pattern (encoding 2) of an impossible length
+        for (int len : {14, 31, 32, 255}) {
+            QByteArray t = QByteArray("TD\0\0\x15\0\0\0\0\1\0\0", 12);
+            t += QByteArray::fromHex("01000000") + QByteArray::fromHex("000001020000");      // a track, a sector of 512
+            QByteArray body = QByteArray(1, char(2)) + char(len) + char(0xFF) + QByteArray(8, 'x');
+            t += char(body.size()) + QByteArray(1, '\0') + body + char(0xFF);
+            spit(d + "/bad.td0", t);
+            CHECK(!c.open(d + "/bad.td0", &err) && err.contains("not valid"), QString("TeleDisk pattern length code %1: ").arg(len) + err);
+        }
+    }
+
+    printf("ReadAhead: a raw file read from memory for a while\n");
+    {
+        const QByteArray orig = pattern(5000, 3);
+        spit(d + "/ahead.img", orig);
+        Container c;
+        QByteArray b;
+        CHECK(c.open(d + "/ahead.img", &err) && c.writeStored(300, "staged", &err), "open, and a staged write");
+        {
+            const Container::ReadAhead r(&c);
+            const Container::ReadAhead inner(&c);        // one inside another: the first one's memory is used, and kept
+            CHECK(c.rawFileBytes(4990, 100) == orig.mid(4990) && c.rawFileBytes(5000, 1).isEmpty(), "the same bytes, short at the end");
+            CHECK(c.readStored(298, 10, &b, &err) && b == orig.mid(298, 2) + "staged" + orig.mid(306, 2), "staged writes over them");
+        }
+        spit(d + "/ahead.img", pattern(5000, 4));
+        CHECK(c.rawFileBytes(0, 5000) == pattern(5000, 4), "afterwards the file is read again");
+        c.close();
+        const Container::ReadAhead none(&c);
+        CHECK(c.rawFileBytes(0, 10).isEmpty(), "nothing open: nothing read");
+    }
+
     printf("SafeSave on its own\n");
     {
         spit(d + "/s.bin", "old");
@@ -395,6 +445,17 @@ int main(int argc, char **argv) {
         CHECK(!u.begin(3, &err), "a missing folder: " + err);
         SafeSave v(d + "/s.bin");
         CHECK(!v.begin(qint64(1) << 60, &err) && err.contains("free space"), "no room: " + err);
+#ifndef Q_OS_WIN
+        // through a symbolic link: the file it names is saved (and backed up), and the link stays a link
+        CHECK(QDir().mkpath(d + "/real") && QDir().mkpath(d + "/links"), "folders for a link");
+        spit(d + "/real/x.bin", "old");
+        CHECK(QFile::link("../real/x.bin", d + "/links/x.bin"), "a link");
+        SafeSave l(d + "/links/x.bin");
+        CHECK(l.begin(3, &err) && l.device()->write("new") == 3 && l.finishWriting(&err) && l.replace(true, &err), "saved through a link: " + err);
+        CHECK(slurp(d + "/real/x.bin") == "new" && slurp(d + "/real/x.bin.bak") == "old", "the file the link names is the one saved");
+        CHECK(QFileInfo(d + "/links/x.bin").isSymLink() && slurp(d + "/links/x.bin") == "new", "the link is still a link to it");
+        CHECK(leftovers(d + "/real").isEmpty() && leftovers(d + "/links").isEmpty(), "nothing left behind");
+#endif
     }
 
     printf(failures ? "%d FAILED\n" : "all ok\n", failures);

@@ -39,7 +39,15 @@ namespace device {
 
 static QString mb(qint64 n) { return QString::number(double(n) / (1024.0 * 1024.0), 'f', 1) + " MB"; }
 
-SafeSave::SafeSave(const QString &path) : m_path(QFileInfo(path).absoluteFilePath()) {}
+// An image opened through a symbolic link is saved in the file the link names: the rename at the end would otherwise put
+// the new file in the link's place and leave the image it names as it was.
+static QString fileToReplace(const QString &path) {
+    const QFileInfo fi(path);
+    if (fi.isSymbolicLink() && fi.exists()) return fi.canonicalFilePath();
+    return fi.absoluteFilePath();
+}
+
+SafeSave::SafeSave(const QString &path) : m_path(fileToReplace(path)) {}
 
 SafeSave::~SafeSave() { abandon(); }
 

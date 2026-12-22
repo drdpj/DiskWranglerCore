@@ -163,6 +163,7 @@ No file is changed until the new contents have been checked as they will be stor
 
 - **Cost.** Every save rewrites the whole image: a second or two for a few hundred MB on an SSD, longer on SD cards and USB sticks. Check free space first and say plainly when there isn't room.
 - **Image in use.** If an emulator has the image open, the replace can fail on Windows. That is the right outcome; report it as "in use by another program".
+- **A symbolic link** stays a link: the file it names is what is replaced, with the `.bak` beside that file.
 - **Permissions and ownership** carry over to the new file; test on each platform.
 - **Damaged on open.** An image that fails its checks when opened stays read-only, as now; Save As to a new file goes through the same checks.
 
@@ -1061,3 +1062,9 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    Wrangler, which never set it, see no change. Tests: `devicetest` (the head bytes and map of the file written, the
    IDs read back from ImageDisk and extended DSK, a raw layout's IDs, the default unchanged). `DW_CORE_VERSION` is
    1.11.0.
+13. **A review of the code (core v1.12.0, series `review-1`).** Sanitizers and damaged files found reads past the end
+   of a buffer in the container readers: an ImageDisk sector-size table, a DSK or EDSK sector list and a TeleDisk
+   repeat pattern are now checked against what the file holds before they are read. `SafeSave` follows a symbolic
+   link. `get` makes empty directories, and with `--dry-run` makes nothing. New: `Container::ReadAhead` holds a raw
+   file of up to 8 MB in memory while a program works out its format (CP/M's detection read the same sectors half a
+   million times). Tests: `devicetest` and `clitest` sections. `DW_CORE_VERSION` is 1.12.0.

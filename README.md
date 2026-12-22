@@ -33,9 +33,13 @@ exactly, read as tones, gaps and data, and encoders to write them), lets a `Disc
 of a container, gives entries a `label` beside their unique name, and makes `rm` remove an ordered volume's entries
 last first; 1.4.1 brings these documents up to date and adds the retro-files `uef` namespace; 1.4.2 adds FLEX Disk
 Wrangler to the 32-bit Windows building document. Version 1.5 gives each console program a manual page in the Linux
-`.deb`, checked against the program (`ci/check-manpage.sh`), and `COMMAND --help` lists the command's options. The
-design, and
-how each version changed it, is in [docs/design.md](docs/design.md).
+`.deb`, checked against the program (`ci/check-manpage.sh`), and `COMMAND --help` lists the command's options.
+Version 1.6 reads and writes Acorn Atom DOS discs in the DFS module; 1.7 adds the disc map and clearing unused space
+(`Volume::usage`, `Disc::wipe`, the `map` and `wipe` commands); 1.8 adds undelete (`Volume::deleted`, `undelete`,
+`ls --deleted`); 1.9 adds RISC OS HostFS names (`get --sidecars=hostfs`) for a program that opts in; 1.10 makes the
+file list's column edges drag as in a spreadsheet; 1.11 lets a disc's format give the head number recorded in its
+sector IDs (`RawLayout::idHead`); and 1.12 checks damaged ImageDisk, DSK and TeleDisk files more closely, saves through
+symbolic links and reads a raw file faster while its format is worked out (`Container::ReadAhead`). The design, and how each version changed it, is in [docs/design.md](docs/design.md).
 
 **Writing a program on the core:** [docs/guide.md](docs/guide.md) shows how the pieces fit and what a program
 writes itself.
@@ -44,7 +48,7 @@ writes itself.
 Add it to a program as a git submodule named `core`, pinned to a version tag:
 
     git submodule add https://github.com/drdpj/DiskWranglerCore.git core
-    git -C core checkout v1.5.0
+    git -C core checkout v1.12.0
     git add core .gitmodules
 
 Clone such a program with `git clone --recurse-submodules`, or run `git submodule update --init` in a clone you

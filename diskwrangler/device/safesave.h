@@ -28,7 +28,8 @@
 //     s.replace(backup, &err);             // .bak (hard link where possible), then the atomic rename
 //
 // Anything short of a successful replace() leaves the original untouched and removes the temporary file (abandon(),
-// or the destructor). The new file gets the original's permissions.
+// or the destructor). The new file gets the original's permissions. A path that is a symbolic link stays one: the file it
+// names is replaced, and the .bak is beside that file.
 #include <QFile>
 #include <QString>
 #include <memory>
