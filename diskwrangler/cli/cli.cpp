@@ -15,9 +15,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// The commands and runCli (docs/cli.md). One invocation = one transaction = at most one save: every change is staged
-// on the opened disc; the first error abandons the run (nothing is written); a run that staged something saves once
-// through the program's OpenedImage after the whole disc has been checked.
+// The command table, help, script, the dispatcher and runCli (docs/cli.md; the commands: commands_*.cpp).
+// One invocation = one transaction = at most one save: every change is staged on the opened disc; the first error
+// abandons the run (nothing is written); a run that staged something saves once through the program's OpenedImage
+// after the whole disc has been checked.
 
 #include "context.h"
 

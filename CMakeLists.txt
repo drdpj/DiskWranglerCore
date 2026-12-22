@@ -93,7 +93,7 @@ target_link_libraries(diskwrangler-xfer PUBLIC DiskWrangler::Fs)
 # The command-line layer (QtCore only): arguments, commands, JSON output, runCli().
 add_library(diskwrangler-cli STATIC
     diskwrangler/cli/args.cpp
-    diskwrangler/cli/commands.cpp
+    diskwrangler/cli/cli.cpp
     diskwrangler/cli/commands_disc.cpp
     diskwrangler/cli/commands_files.cpp
     diskwrangler/cli/commands_read.cpp
