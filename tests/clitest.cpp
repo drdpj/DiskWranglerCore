@@ -319,6 +319,19 @@ int main(int argc, char **argv) {
 
     printf("one transaction, one save\n");
     {
+        // get --manifest onto a file that is there (deliberate change 26)
+        spit(d + "/list.json", "mine");
+        const QString list = "--manifest=" + d + "/list.json", into = d + "/listed";
+        for (const QString &skip : {QString("--quiet"), QString("--skip"), QString("--dry-run")}) {
+            const Run m = dwcli({"get", img, "HELLO.TXT", into, list, skip});
+            CHECK(m.exit == 5 && slurp(d + "/list.json") == "mine" && !QFileInfo::exists(into),
+                  "get --manifest onto a file that is there, " + skip + ": exit 5, nothing written: " + m.err);
+        }
+        const Run m = dwcli({"get", img, "HELLO.TXT", into, list, "--replace"});
+        CHECK(m.exit == 0 && slurp(d + "/list.json").contains("HELLO.TXT") && QFileInfo::exists(into + "/HELLO.TXT"),
+              "with --replace it is written: " + QString(m.err));
+    }
+    {
         const QByteArray before = digest(img);
         Run r = dwcli({"--dry-run", "put", img, d + "/h/hello.txt", "/"});
         CHECK(digest(img) == before, "--dry-run leaves the image byte-identical (put onto an existing name: " + QString::number(r.exit) + ")");

@@ -85,7 +85,7 @@ Options of the transfer commands: `--replace` and `--skip` (what to do when a na
 `--sidecars=inf|none` (`acorndw`; `get` also takes `hostfs` when the program's `AppInfo::options` has
 `sidecars-hostfs`, core v1.9.0: RISC OS HostFS names, `Name,ttt`, instead of `.inf` files), `--atominpc` (`acorndw put`, core v1.6.0: every host file named is an AtomInPC file,
 its 16-byte header - load, exec, length, reserved - read off; a length of 0 is the rest of the file), `--retro=FILE` (a retro-files manifest or JSON, repeatable), `--manifest=FILE`
-(`get` writes one), `--user-folders=auto|on|off` and `--trim` (`cpmdw get`).
+(`get` writes one; a FILE already there needs `--replace`, else exit 5 and nothing is written: core v1.15.0), `--user-folders=auto|on|off` and `--trim` (`cpmdw get`).
 
 A name that clashes within one `put` (after the program's name rules) gets `~1`, `~2`... as in the GUI; the run says so
 in `warnings` and in `renamed`.

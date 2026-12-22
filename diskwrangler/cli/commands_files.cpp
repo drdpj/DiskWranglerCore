@@ -224,6 +224,14 @@ bool placeFiles(Ctx &c, const VolRef &r, const QVector<TransferItem> &items, con
     return true;
 }
 
+// --manifest's file is asked about before anything is written: a name already there needs --replace.
+bool manifestAllowed(Ctx &c, const Parsed &p) {
+    const QString file = p.value("manifest");
+    if (file.isEmpty() || p.has("replace") || !hostNameTaken(file)) return true;
+    c.fail(ExitConflict, QString("%1 exists: use --replace").arg(QDir::toNativeSeparators(file)), file);
+    return false;
+}
+
 // --manifest: the files written, as a retro-files document.
 bool writeManifest(Ctx &c, const VolRef &r, const StagedFiles &s, const QString &file) {
     QJsonArray kept;
@@ -248,7 +256,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         return getToStdout(c, items);
     }
     GetOptions go;
-    if (!getOptions(c, p, items, &go)) return false;
+    if (!getOptions(c, p, items, &go) || !manifestAllowed(c, p)) return false;
     QString err;
     int code = ExitFailed;
     const std::shared_ptr<xfer::HostPolicy> policy = c.be()->hostPolicy(go, &err, &code);
