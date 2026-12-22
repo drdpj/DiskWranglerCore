@@ -136,5 +136,13 @@ bool cmdMv(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
 bool cmdAttr(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
 bool cmdUndelete(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
 
+bool cmdTitle(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdBoot(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdNew(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdConvert(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdCopy(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdMap(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdWipe(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+
 } // namespace cli
 } // namespace dw
