@@ -314,6 +314,10 @@ public slots:
     bool confirmOverwrite(const dw::xfer::HostPlan &plan);
     // "HELLO already exists in that folder. Overwrite it?", or how many, the first ten of them, and the same question.
     static QString overwriteQuestion(const QStringList &files);
+    // The name for a new image, as typed in the file dialog: with ext ("adl") added when it has no extension. The
+    // dialog asked about the name typed, so if a file of the longer name is there, this asks (a box titled title; yes
+    // under autoAnswer). Empty: No (core v1.15.0).
+    QString withExtension(const QString &title, const QString &path, const QString &ext);
 
     // New window: createWindow().
     virtual void newWindow() { createWindow(); }

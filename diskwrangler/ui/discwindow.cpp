@@ -40,6 +40,7 @@
 #include <diskwrangler/app/handoff.h>
 #include <diskwrangler/ui/discmap.h>
 #include <diskwrangler/ui/handoffdialog.h>
+#include <diskwrangler/xfer/hostname.h>
 #include <diskwrangler/xfer/mime.h>
 
 namespace dw {
@@ -684,6 +685,16 @@ bool DiscWindow::confirmOverwrite(const xfer::HostPlan &plan) {
     return files.isEmpty() || autoAnswer ||
            QMessageBox::question(this, "Extract", overwriteQuestion(files), QMessageBox::Yes | QMessageBox::No,
                                  QMessageBox::No) == QMessageBox::Yes;
+}
+
+QString DiscWindow::withExtension(const QString &title, const QString &path, const QString &ext) {
+    if (!QFileInfo(path).suffix().isEmpty()) return path;
+    const QString longer = path + "." + ext;
+    if (!hostNameTaken(longer) || autoAnswer) return longer;
+    const QString question = QFileInfo(longer).fileName() + " already exists in that folder. Overwrite it?";
+    const auto buttons = QMessageBox::Yes | QMessageBox::No;
+    const auto answer = QMessageBox::question(this, title, question, buttons, QMessageBox::No);
+    return answer == QMessageBox::Yes ? longer : QString();
 }
 
 bool DiscWindow::extractOneDeleted(bool dates) {

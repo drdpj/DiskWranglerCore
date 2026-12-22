@@ -1495,6 +1495,7 @@ static void extractDeletedTests(MapWindow *w, const QVector<QTreeWidgetItem *> &
 class SidecarWindow : public MapWindow {
 public:
     using MapWindow::MapWindow;
+    using DiscWindow::withExtension;
 protected:
     struct Policy : dw::xfer::HostPolicy {
         QString hostName(const dw::TransferItem &it) const override { return it.name.toLower(); }
@@ -1557,6 +1558,27 @@ static void overwriteTests() {
     asked = extract("Yes");
     CHECKQ(!asked.isEmpty() && bytesOf(twoInf) == "sidecar" && bytesOf(one) == "one" &&
                w.shown.last() == "Extracted 2 files to " + td.path(), "Yes: all of them written: " + w.shown.last());
+}
+
+// A new image's name typed without an extension: the file it will be is asked about (deliberate change 26).
+static void extensionTests() {
+    FatDocument doc;
+    SidecarWindow w(&doc);
+    QTemporaryDir td;
+    const QString bare = td.path() + "/new.disc/untitled", longer = bare + ".adl";
+    CHECK(QDir().mkpath(td.path() + "/new.disc"), "a folder with a dot in its name");
+    BoxAnswerer box;
+    box.answers << "No" << "Yes";
+    CHECKQ(w.withExtension("New", bare, "adl") == longer &&
+               w.withExtension("New", bare + ".img", "adl") == bare + ".img" && box.seen.isEmpty(),
+           "added when there is none, and not asked: nothing of that name is there");
+    { QFile f(longer); CHECK(f.open(QIODevice::WriteOnly) && f.write("mine") == 4, "a file of the longer name"); }
+    CHECKQ(w.withExtension("New", longer, "adl") == longer && box.seen.isEmpty(),
+           "typed in full: the dialog has asked");
+    CHECKQ(w.withExtension("New", bare, "adl").isEmpty() &&
+               box.seen.value(0) == "New|untitled.adl already exists in that folder. Overwrite it?||No,Yes",
+           "asked, No: no name: " + box.seen.value(0));
+    CHECKQ(w.withExtension("New", bare, "adl") == longer && box.seen.size() == 2, "Yes: the longer name");
 }
 
 // Undelete (core v1.8.0): View > Show deleted files, Undelete, the map's Undelete button, the dialog; and the outline of
@@ -2025,6 +2047,7 @@ int main(int argc, char **argv) {
     printf("== undelete (core v1.8.0)\n");
     undeleteTests();
     overwriteTests();
+    extensionTests();
     startupTests();
 
     printf(failures ? "%d FAILURES\n" : "all ok\n", failures);
