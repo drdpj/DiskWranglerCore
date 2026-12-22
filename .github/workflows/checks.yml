@@ -1,4 +1,4 @@
-# The code checks (ci/lint.sh): no compiler warnings, nothing from clazy, and the functions over 100 lines listed.
+# The code checks (ci/lint.sh): no compiler warnings, nothing from clazy, and no function over 100 lines.
 # The programs that use this repository as core/ build and test it on every system; they run the same script on their
 # own files.
 name: Checks

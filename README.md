@@ -48,7 +48,7 @@ writes itself.
 Add it to a program as a git submodule named `core`, pinned to a version tag:
 
     git submodule add https://github.com/drdpj/DiskWranglerCore.git core
-    git -C core checkout v1.14.0
+    git -C core checkout v1.15.0
     git add core .gitmodules
 
 Clone such a program with `git clone --recurse-submodules`, or run `git submodule update --init` in a clone you
@@ -85,7 +85,7 @@ to write a `Backend`. The CI scripts find the `*dw.pro`, build it and ship it wi
 |---|---|
 | `diskwrangler/app/` | who a program is (`appinfo.h`: `AppInfo`), the image a window shows (`document.h`: `Document`), settings (`appsettings.h`), files opened from the Finder (`fileopen.h`), the clock everything that writes a date to a disc asks (`clock.h`: `dw::now`, fixed by `SOURCE_DATE_EPOCH` in the console programs) |
 | `diskwrangler/ui/` | the window kit (`discwindow.h`: `DiscWindow`; `volumepane.h`: `VolumePane`, `PaneLayout`; `importsession.h`: `ImportSession`, the windows' imports on the `Importer`), the button bar, the licences viewer, `treecolumns.h` (`setupTreeColumns`), `uihelpers.h` (`fmtBytes`, `anyCase`, `deleteKeys`, `rootLabel`), the viewer dialog, the drag-out MIME helpers |
-| `diskwrangler/xfer/` | a module of its own: `TransferItem`, the retro-files reader and writer with its `HostPolicy`, `hostSafeName`, the private MIME types, the `Importer` that the command line's `put` and `copy` and the windows' imports share (QtCore only) |
+| `diskwrangler/xfer/` | a module of its own: `TransferItem`, the retro-files reader and writer with its `HostPolicy` and `HostPlan` (the names it will write, asked about before Extract overwrites a file), `hostSafeName`, the private MIME types, the `Importer` that the command line's `put` and `copy` and the windows' imports share (QtCore only) |
 | `diskwrangler/text/` | the file-viewer registry with the Plain and Hex viewers, and the text helpers (QtCore only) |
 | `diskwrangler/device/` | `Container` (the image file: raw, ImageDisk, DSK / extended DSK, TeleDisk; physical and stored-bytes views; staging; `commit` and `saveAs`), `Linear` (a disc as one run of bytes, through a `SideOrder`), `SafeSave` (temporary copy, check, `.bak`, atomic replace) (QtCore only) |
 | `diskwrangler/fs/` | `Volume`, `Path`, `Entry`, `AttrSpec`, `NameRules` (`volume.h`), `Disc` with its mounts, transactions and checked save (`disc.h`), detection by tiers: `Probe`, `Candidate`, `decide` (`detection.h`), the new-disc presets registry (`presets.h`) (QtCore only) |

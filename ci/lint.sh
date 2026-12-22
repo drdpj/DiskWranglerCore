@@ -3,10 +3,10 @@
 # lint.sh [<source dir>] [<build dir>]: the code checks, for this repository or a program that has it as core/.
 #   1. everything compiles with the stricter compiler warnings, and none is given;
 #   2. clazy (level 1) has nothing to say. A hint that doesn't fit is silenced on its line, with the reason;
-#   3. functions over 100 lines in the program's code are listed (clang-tidy). Only a warning for now: it becomes a
-#      failure when none is left. One that is still a single thing says why in its comment, and is marked NOLINT.
+#   3. no function in the program's code is over 100 lines (clang-tidy). One that is still a single thing says why in its
+#      comment, and is marked NOLINT(readability-function-size).
 # A program's own files only: core/ is checked in its own repository, tests/ here only (the programs' CMake builds
-# leave theirs out). Needs cmake, g++, clazy, clang-tidy and Qt 6's development files. Exits 1 if 1 or 2 fails.
+# leave theirs out). Needs cmake, g++, clazy, clang-tidy and Qt 6's development files. Exits 1 if one of them fails.
 set -u
 src=$(cd "${1:-.}" && pwd); build=${2:-$src/build/lint}
 mkdir -p "$build"
@@ -43,10 +43,7 @@ size='{CheckOptions: {readability-function-size.LineThreshold: 100, readability-
 long=$(echo "$files" | grep -v "^$src/tests/" |
        xargs -P "$jobs" -I{} clang-tidy --quiet -checks='-*,readability-function-size' -config="$size" "${clang[@]}" -p "$build" {} 2>/dev/null |
        grep 'readability-function-size' | sed -E "s|^$src/||; s|^([^:]+):([0-9]+):[0-9]+: warning: function '([^']+)'.*|\1:\2: \3|" | sort -u)
-if [ -n "$long" ]; then
-    echo "$long"
-    [ -z "${GITHUB_ACTIONS:-}" ] || echo "::warning::$(echo "$long" | wc -l) functions over 100 lines (listed in the log)"
-fi
+[ -z "$long" ] || { echo "$long"; fail=1; }
 
 [ $fail = 0 ] && echo "lint: no warnings" || echo "lint: FAILED"
 exit $fail
