@@ -94,6 +94,7 @@ target_link_libraries(diskwrangler-xfer PUBLIC DiskWrangler::Fs)
 add_library(diskwrangler-cli STATIC
     diskwrangler/cli/args.cpp
     diskwrangler/cli/commands.cpp
+    diskwrangler/cli/commands_files.cpp
     diskwrangler/cli/commands_read.cpp
     diskwrangler/cli/context.cpp
     diskwrangler/cli/output.cpp

@@ -128,5 +128,13 @@ bool cmdLs(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
 void fillInfo(Ctx &c, const Parsed &p, Result *res);
 void infoText(Ctx &c, const Result &res);
 
+bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdPut(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdRm(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdMkdir(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdMv(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdAttr(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdUndelete(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+
 } // namespace cli
 } // namespace dw
