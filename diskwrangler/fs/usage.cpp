@@ -362,114 +362,183 @@ bool Disc::sectorBytes(const UsageMap &map, int cell, QByteArray *out) const {
     return io.read(cell, out);
 }
 
+namespace {
+
+// Draws a disc's map in stages, in this order: its tracks, what the volumes mark on them, then what free space holds.
+class MapBuilder {
+public:
+    MapBuilder(device::Container *c, UsageMap *map) : m_c(c), m_map(map) { m_haveStored = c->storedLayout(&m_lay); }
+    void tracksAsRecorded();
+    void tracksDrawn(const device::RawLayout &lay);
+    void place(const QVector<Mark> &marks);
+    void lookAtFreeSpace();
+
+private:
+    UsageTrack *addTrack(int cyl, int head);
+    bool placeSector(Merger *merge, const Mark &m) const;
+    bool placeRun(Merger *merge, const Mark &m) const;
+    void lookAt(int cell, const QByteArray &bytes);
+
+    device::Container *m_c;
+    UsageMap *m_map;
+    device::RawLayout m_lay;             // how the stored bytes lie on the tracks, when that is known
+    bool m_haveStored = false;
+    QHash<quint64, int> m_trackIndex;    // trackKey -> index in m_map->tracks
+};
+
+UsageTrack *MapBuilder::addTrack(int cyl, int head) {
+    UsageTrack t;
+    t.cyl = cyl;
+    t.head = head;
+    t.first = m_map->cells.size();
+    m_trackIndex.insert(trackKey(cyl, head), m_map->tracks.size());
+    m_map->tracks.append(t);
+    return &m_map->tracks.last();
+}
+
+// The tracks and sectors the container has.
+void MapBuilder::tracksAsRecorded() {
+    for (int cyl = 0; cyl < m_c->cylinders(); ++cyl)
+        for (int head = 0; head < m_c->heads(); ++head) {
+            const int n = m_c->sectorCount(cyl, head);
+            if (n <= 0) continue;
+            UsageTrack *t = addTrack(cyl, head);
+            for (int i = 0; i < n; ++i) {
+                const device::Sector *s = m_c->sector(cyl, head, i);
+                t->ids.append(s ? s->r : i);
+                t->sizes.append(s ? s->size : 0);
+                UsageCell cell;
+                cell.bad = !m_c->sectorUsable(cyl, head, i);
+                m_map->cells.append(cell);
+            }
+        }
+}
+
+// Rows of a layout given, for a raw file: its stored bytes cut into them.
+void MapBuilder::tracksDrawn(const device::RawLayout &lay) {
+    m_lay = lay;
+    m_haveStored = true;
+    m_map->synthetic = true;
+    for (int cyl = 0; cyl < lay.cyls; ++cyl)
+        for (int head = 0; head < lay.heads; ++head) {
+            UsageTrack *t = addTrack(cyl, head);
+            const bool own0 = cyl == 0 && lay.t0sectrk > 0;
+            const int n = own0 ? lay.t0sectrk : lay.sectrk, size = own0 ? lay.t0seclen : lay.seclen;
+            for (int i = 0; i < n; ++i) {
+                t->ids.append(lay.firstId + i);
+                t->sizes.append(size);
+                m_map->cells.append(UsageCell());
+            }
+        }
+    // a stored view shorter than the layout: the sectors past its end can't be read
+    const qint64 size = m_c->storedSize();
+    for (const UsageTrack &t : std::as_const(m_map->tracks))
+        for (int i = 0; i < t.ids.size(); ++i)
+            if (lay.trackOffset(t.cyl, t.head) + qint64(i + 1) * t.sizes[i] > size)
+                m_map->cells[t.first + i].bad = true;
+}
+
+void MapBuilder::place(const QVector<Mark> &marks) {
+    Merger merge{m_map, QVector<int>(m_map->owners.size(), 0)};
+    bool unplaced = false;
+    for (const Mark &m : marks)
+        if (!(m.bySector ? placeSector(&merge, m) : placeRun(&merge, m))) unplaced = true;
+    if (unplaced) m_map->notes << "some sectors the filesystem names are not on the disc";
+}
+
+// false: not on the disc, or not all of it.
+bool MapBuilder::placeSector(Merger *merge, const Mark &m) const {
+    const int t = m_trackIndex.value(trackKey(m.cyl, m.head), -1);
+    if (t < 0 || m.idx < 0 || m.idx >= m_map->tracks[t].ids.size()) return false;
+    merge->apply(m_map->tracks[t].first + m.idx, m, m.unit);
+    return true;
+}
+
+// The same for a run of stored bytes: every sector it covers, one covered in part only when it is in use.
+bool MapBuilder::placeRun(Merger *merge, const Mark &m) const {
+    if (!m_haveStored) return false;
+    const qint64 end = m.off + m.len;
+    for (qint64 s = m.off; s < end;) {
+        int cyl, head, idx, at, sl;
+        if (!locateStoredIn(m_lay, s, &cyl, &head, &idx, &at, &sl)) return false;
+        const qint64 start = s - at, stop = start + sl;
+        const int t = m_trackIndex.value(trackKey(cyl, head), -1);
+        const bool whole = start >= m.off && stop <= end;
+        if (t >= 0 && idx < m_map->tracks[t].ids.size() && (whole || !useIsFree(m.use))) {
+            const qint64 unit = m.unit < 0 || m.unitBytes <= 0
+                                    ? m.unit
+                                    : m.unit + (m.runPos + qMax<qint64>(0, start - m.off)) / m.unitBytes;
+            merge->apply(m_map->tracks[t].first + idx, m, unit);
+        }
+        s = stop;
+    }
+    return true;
+}
+
+void MapBuilder::lookAt(int cell, const QByteArray &bytes) {
+    UsageCell &c = m_map->cells[cell];
+    if (!blankExcept(bytes, c.keep >= 0 ? m_map->keeps[c.keep] : KeepRanges())) c.use = Use::FreeData;
+}
+
+// Free space: blank, or holding old data.
+void MapBuilder::lookAtFreeSpace() {
+    const auto candidate = [this](int i) {
+        return m_map->cells[i].use == Use::FreeBlank && !m_map->cells[i].bad;
+    };
+    if (m_map->synthetic || m_c->kind() == device::Kind::Raw) {
+        // A raw file (a hard disc is millions of sectors): free sectors next to each other in the file are read
+        // together. A raw file with tracks of its own (a CP/M hard disc of 128-byte sectors) gives each sector's
+        // place in the file; its staged writes are in the stored bytes too.
+        forStoredRuns(m_c, *m_map, m_lay, candidate, [this](int i, const QByteArray &d) {
+            lookAt(i, d);
+            return true;
+        });
+        return;
+    }
+    const CellIo io{m_c, m_map, m_lay};
+    for (int i = 0; i < m_map->cells.size(); ++i) {
+        if (!candidate(i)) continue;
+        QByteArray d;
+        if (io.read(i, &d)) lookAt(i, d);
+    }
+}
+
+// What every mounted volume says of its sectors; the map gets their owners, unit names and what can't be shown.
+QVector<Mark> collectMarks(const QVector<Disc::Mount> &mounts, UsageMap *out) {
+    QVector<Mark> marks;
+    for (int m = 0; m < mounts.size(); ++m) {
+        const Disc::Mount &mt = mounts[m];
+        out->units.append("sector");
+        if (!mt.vol) continue;
+        if (!mt.vol->hasUsage()) {
+            out->notes << QString("%1: no disc map for %2").arg(mt.label, mt.vol->fsId().toUpper());
+            continue;
+        }
+        Collector col(out, &marks, m, mt.nested);
+        QString e;
+        if (!mt.vol->usage(&col, &e)) {
+            out->notes << mt.label + ": " + e;
+            continue;
+        }
+        out->units[m] = col.unitName;
+    }
+    return marks;
+}
+
+} // namespace
+
 bool Disc::usage(UsageMap *out, QString *err) const {
     *out = UsageMap();
     if (!m_c) { *err = m_s ? "a tape has no disc map" : "no disc"; return false; }
     if (!m_c->isOpen()) { *err = "no disc"; return false; }
-    device::RawLayout lay;
-    bool haveStored = m_c->storedLayout(&lay);
-    QHash<quint64, int> trackIndex;
-    auto addTrack = [&](int cyl, int head) {
-        UsageTrack t;
-        t.cyl = cyl; t.head = head; t.first = out->cells.size();
-        trackIndex.insert(trackKey(cyl, head), out->tracks.size());
-        out->tracks.append(t);
-        return &out->tracks.last();
-    };
+    MapBuilder build(m_c, out);
     // a raw file is drawn in the program's map layout when it gives one, even when the file has tracks of its own (a
     // UniFLEX disc opened as one 512-byte block a track): the layout is only how the stored bytes are cut into rows
     const bool drawn = m_c->kind() == device::Kind::Raw && m_mapLayout.valid();
-    if (m_c->hasPhysical() && !drawn) {
-        for (int cyl = 0; cyl < m_c->cylinders(); ++cyl)
-            for (int head = 0; head < m_c->heads(); ++head) {
-                const int n = m_c->sectorCount(cyl, head);
-                if (n <= 0) continue;
-                UsageTrack *t = addTrack(cyl, head);
-                for (int i = 0; i < n; ++i) {
-                    const device::Sector *s = m_c->sector(cyl, head, i);
-                    t->ids.append(s ? s->r : i);
-                    t->sizes.append(s ? s->size : 0);
-                    UsageCell cell;
-                    cell.bad = !m_c->sectorUsable(cyl, head, i);
-                    out->cells.append(cell);
-                }
-            }
-    } else {
-        lay = drawingLayout(*m_c, m_mapLayout);
-        haveStored = true;
-        out->synthetic = true;
-        for (int cyl = 0; cyl < lay.cyls; ++cyl)
-            for (int head = 0; head < lay.heads; ++head) {
-                UsageTrack *t = addTrack(cyl, head);
-                const bool own0 = cyl == 0 && lay.t0sectrk > 0;
-                const int n = own0 ? lay.t0sectrk : lay.sectrk, size = own0 ? lay.t0seclen : lay.seclen;
-                for (int i = 0; i < n; ++i) { t->ids.append(lay.firstId + i); t->sizes.append(size); out->cells.append(UsageCell()); }
-            }
-        // a stored view shorter than the layout: the sectors past its end can't be read
-        const qint64 size = m_c->storedSize();
-        for (const UsageTrack &t : std::as_const(out->tracks))
-            for (int i = 0; i < t.ids.size(); ++i)
-                if (lay.trackOffset(t.cyl, t.head) + qint64(i + 1) * t.sizes[i] > size) out->cells[t.first + i].bad = true;
-    }
-
-    QVector<Mark> marks;
-    for (int m = 0; m < m_mounts.size(); ++m) {
-        const Mount &mt = m_mounts[m];
-        out->units.append("sector");
-        if (!mt.vol) continue;
-        if (!mt.vol->hasUsage()) { out->notes << QString("%1: no disc map for %2").arg(mt.label, mt.vol->fsId().toUpper()); continue; }
-        Collector col(out, &marks, m, mt.nested);
-        QString e;
-        if (!mt.vol->usage(&col, &e)) { out->notes << mt.label + ": " + e; continue; }
-        out->units[m] = col.unitName;
-    }
-
-    Merger merge{out, QVector<int>(out->owners.size(), 0)};
-    bool unplaced = false;
-    for (const Mark &m : std::as_const(marks)) {
-        if (m.bySector) {
-            const int t = trackIndex.value(trackKey(m.cyl, m.head), -1);
-            if (t < 0 || m.idx < 0 || m.idx >= out->tracks[t].ids.size()) { unplaced = true; continue; }
-            merge.apply(out->tracks[t].first + m.idx, m, m.unit);
-            continue;
-        }
-        if (!haveStored) { unplaced = true; continue; }
-        const qint64 end = m.off + m.len;
-        for (qint64 s = m.off; s < end;) {
-            int cyl, head, idx, at, sl;
-            if (!locateStoredIn(lay, s, &cyl, &head, &idx, &at, &sl)) { unplaced = true; break; }
-            const qint64 start = s - at, stop = start + sl;
-            const int t = trackIndex.value(trackKey(cyl, head), -1);
-            const bool whole = start >= m.off && stop <= end;
-            if (t >= 0 && idx < out->tracks[t].ids.size() && (whole || !useIsFree(m.use))) {
-                const qint64 unit = m.unit < 0 || m.unitBytes <= 0 ? m.unit
-                                    : m.unit + (m.runPos + qMax<qint64>(0, start - m.off)) / m.unitBytes;
-                merge.apply(out->tracks[t].first + idx, m, unit);
-            }
-            s = stop;
-        }
-    }
-    if (unplaced) out->notes << "some sectors the filesystem names are not on the disc";
-
-    // free space: blank, or holding old data
-    auto classify = [&](int i, const QByteArray &d) {
-        UsageCell &c = out->cells[i];
-        if (!blankExcept(d, c.keep >= 0 ? out->keeps[c.keep] : KeepRanges())) c.use = Use::FreeData;
-    };
-    auto candidate = [&](int i) { return out->cells[i].use == Use::FreeBlank && !out->cells[i].bad; };
-    if (out->synthetic || m_c->kind() == device::Kind::Raw) {
-        // A raw file (a hard disc is millions of sectors): free sectors next to each other in the file are read
-        // together. A raw file with tracks of its own (a CP/M hard disc of 128-byte sectors) gives each sector's
-        // place in the file; its staged writes are in the stored bytes too.
-        forStoredRuns(m_c, *out, lay, candidate, [&](int i, const QByteArray &d) { classify(i, d); return true; });
-    } else {
-        const CellIo io{m_c, out, lay};
-        for (int i = 0; i < out->cells.size(); ++i) {
-            if (!candidate(i)) continue;
-            QByteArray d;
-            if (io.read(i, &d)) classify(i, d);
-        }
-    }
+    if (m_c->hasPhysical() && !drawn) build.tracksAsRecorded();
+    else build.tracksDrawn(drawingLayout(*m_c, m_mapLayout));
+    build.place(collectMarks(m_mounts, out));
+    build.lookAtFreeSpace();
     *err = QString();
     return true;
 }
