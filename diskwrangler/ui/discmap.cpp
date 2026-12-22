@@ -148,7 +148,7 @@ void DiscMapGrid::layoutRows() {
     }
     m_labelWidth = 0;
     const QFontMetrics fm(font());
-    for (const Row &r : m_rows) {
+    for (const Row &r : std::as_const(m_rows)) {
         m_labelWidth = qMax(m_labelWidth, fm.horizontalAdvance(r.label));
         m_widest = qMax(m_widest, r.count);
     }
@@ -506,7 +506,7 @@ QString DiscMapWindow::describeCell(int cell) const {
         rows << qMakePair(QString("Kept"), "bytes " + k.join(", ") + " stay when clearing (the filesystem's)");
     }
     QString html = "<table cellspacing=\"0\" cellpadding=\"1\">";
-    for (const auto &r : rows)
+    for (const auto &r : std::as_const(rows))
         html += QString("<tr><td style=\"padding-right:10px\"><b>%1</b></td><td>%2</td></tr>").arg(r.first.toHtmlEscaped(), r.second.toHtmlEscaped());
     return html + "</table>";
 }
@@ -597,7 +597,7 @@ void DiscMapWindow::rebuild(const fs::Disc &disc, const QStringList &mountNames)
     m_disc = &disc;
     m_mounts = mountNames;
     m_ownerCells = QVector<int>(m_map.owners.size(), 0);
-    for (const fs::UsageCell &c : m_map.cells) if (c.owner >= 0) ++m_ownerCells[c.owner];
+    for (const fs::UsageCell &c : std::as_const(m_map.cells)) if (c.owner >= 0) ++m_ownerCells[c.owner];
     QVector<const fs::Volume *> vols;
     for (int i = 0; i < disc.mounts().size(); ++i) vols << disc.volume(i);
     const int current = m_grid->current();
@@ -757,7 +757,7 @@ void WipeDialog::preview() {
         if (r.entries) lines << "Deleted files can't be undeleted afterwards.";
         lines << "The change is made when you save the disc.";
     }
-    for (const QString &s : r.skipped) lines << "Left alone: " + s;
+    for (const QString &s : std::as_const(r.skipped)) lines << "Left alone: " + s;
     m_what->setText(lines.join("\n"));
     m_ok->setEnabled(r.sectors || r.entries);
 }

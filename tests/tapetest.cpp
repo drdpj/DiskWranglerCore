@@ -120,7 +120,7 @@ static QByteArray handTap() {
     f += le(quint32(h.size()), 2) + h;
     QByteArray d = QByteArray(1, char(0xFF)) + "hello";
     x = 0;
-    for (char c : d) x ^= c;
+    for (char c : std::as_const(d)) x ^= c;
     d.append(x);
     f += le(quint32(d.size()), 2) + d;
     return f;
@@ -207,7 +207,8 @@ int main(int argc, char **argv) {
         TapeFile t;
         QString err;
         if (!t.open(args[1], &err)) { printf("error %s\n", qPrintable(err)); return 1; }
-        for (const QString &s : dump(t)) printf("%s\n", qPrintable(s));
+        const auto lines = dump(t);
+        for (const QString &s : lines) printf("%s\n", qPrintable(s));
         return 0;
     }
     if (args.size() == 2 && args[0] == "--write-samples") {

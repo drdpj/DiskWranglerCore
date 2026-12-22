@@ -595,7 +595,8 @@ int main(int argc, char **argv) {
         QString all;
         for (const QJsonValue &t : tracks) all += t.toObject()["use"].toString();
         bool deletedOwner = false, keepOwner = false;
-        for (const QJsonValue &o : res["owners"].toArray()) {
+        const auto owners = res["owners"].toArray();
+        for (const QJsonValue &o : owners) {
             deletedOwner = deletedOwner || (o.toObject()["deleted"].toBool() && o.toObject()["path"].toString() == "/?ONE.TXT");
             keepOwner = keepOwner || o.toObject()["path"].toString() == "/KEEP.TXT";
         }
@@ -644,7 +645,8 @@ int main(int argc, char **argv) {
                   r.json["result"].toObject()["fill"] == "E5" && r.json["changes"].toArray().size() == 1, "wipe: saved, as the dry run said");
         r = dwcli({"--json", "map", m});
         all.clear();
-        for (const QJsonValue &t : r.json["result"].toObject()["tracks"].toArray()) all += t.toObject()["use"].toString();
+        const auto trackList = r.json["result"].toObject()["tracks"].toArray();
+        for (const QJsonValue &t : trackList) all += t.toObject()["use"].toString();
         CHECK(!all.contains('x') && !all.contains('o') && all.count('#') == 12, "the map afterwards: no deleted file, no old data, KEEP.TXT as it was");
         QDir().mkpath(d + "/mwout");
         r = dwcli({"get", m, "/KEEP.TXT", d + "/mwout"});

@@ -62,7 +62,8 @@ PaneRow VolumePane::rowOf(const QTreeWidgetItem *it) {
 
 QVector<PaneRow> VolumePane::selectedRows() const {
     QVector<PaneRow> v;
-    for (QTreeWidgetItem *it : selectedItems()) {
+    const auto items = selectedItems();
+    for (QTreeWidgetItem *it : items) {
         const PaneRow r = rowOf(it);
         if (r.valid()) v << r;
     }
@@ -111,7 +112,7 @@ void VolumePane::refresh() {
     clear();
     const fs::Disc *disc = m_host ? m_host->paneDisc() : nullptr;
     if (disc) {
-        for (int m : m_mounts) {
+        for (int m : std::as_const(m_mounts)) {
             if (!disc->volume(m)) continue;
             auto *root = new QTreeWidgetItem(this);
             setKitRoles(root, m, fs::Path(), -1);
@@ -145,7 +146,7 @@ void VolumePane::addChildren(QTreeWidgetItem *parent, int mount, const fs::Path 
     QString err;
     if (!v->list(dir, &entries, &err)) { m_host->listFailed(parent, mount, dir, err); return; }
     m_host->orderRows(mount, dir, &entries);
-    for (const fs::Entry &e : entries) {
+    for (const fs::Entry &e : std::as_const(entries)) {
         const fs::Path p = dir.child(e.name);
         auto *it = new QTreeWidgetItem(parent);
         setKitRoles(it, mount, p, int(e.kind));
@@ -282,7 +283,8 @@ void VolumePane::dropEvent(QDropEvent *e) {
         }
     }
     QStringList paths;
-    for (const QUrl &u : m->urls())
+    const auto urls = m->urls();
+    for (const QUrl &u : urls)
         if (u.isLocalFile()) paths << u.toLocalFile();
     if (paths.isEmpty()) return;
     e->acceptProposedAction();

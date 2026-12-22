@@ -83,7 +83,7 @@ bool Importer::exists(const fs::Path &p, fs::Entry *e) const {
     if (!m_o.exactNames || p.isRoot()) return m_v->stat(p, e ? e : &x, &err);
     QVector<fs::Entry> l;
     if (!m_v->list(p.parent(), &l, &err)) return false;
-    for (const fs::Entry &f : l)
+    for (const fs::Entry &f : std::as_const(l))
         if (f.name == p.name()) { if (e) *e = f; return true; }
     return false;
 }
@@ -275,7 +275,8 @@ bool Importer::importOne(const TransferItem &itIn, const QString &from, const fs
     QString why;
     const std::function<bool(QString *)> change = [&](QString *e) {
         if (replace && m_o.unlockBeforeReplace) {
-            for (const fs::AttrSpec &s : m_v->fileAttrs()) {
+            const auto specs = m_v->fileAttrs();
+            for (const fs::AttrSpec &s : specs) {
                 if (s.type != fs::AttrSpec::Bool || (s.key != "locked" && s.key != "readonly") || !ex.attrs.value(s.key).toBool()) continue;
                 if (!m_v->setAttrs(target, {{s.key, false}}, e)) return false;
             }
@@ -289,7 +290,8 @@ bool Importer::importOne(const TransferItem &itIn, const QString &from, const fs
             // host file there)
             if ((it.attrs.isEmpty() || attrs.isEmpty()) && replace) {
                 attrs = ex.attrs;
-                for (const fs::AttrSpec &s : m_v->fileAttrs())
+                const auto specs = m_v->fileAttrs();
+                for (const fs::AttrSpec &s : specs)
                     if (s.key == "locked" || s.key == "readonly") attrs.remove(s.key);     // (cleared above when forced)
             }
         }

@@ -214,7 +214,8 @@ int main(int argc, char **argv) {
         QVector<TransferItem> it = readHost({h}, HostReadOptions(), &errors);
         CHECK(errors.isEmpty() && it.size() == 1 && it[0].isDir && it[0].name == "host" && it[0].hostPath == h, "a folder: one item named after it, its host path kept");
         QStringList names;
-        for (const TransferItem &k : it.value(0).kids) names << k.name;
+        const auto kids = it.value(0).kids;
+        for (const TransferItem &k : kids) names << k.name;
         CHECK(names == QStringList({"B", "c", "D", "a.inf", "A.txt", "b.txt"}), qPrintable("folders first, then files, names ignoring case: " + names.join(" ")));
         CHECK(!names.contains("zlink.txt") && !names.contains("Zlinkdir"), "linked files and folders inside a folder are skipped");
         const TransferItem *d = it.isEmpty() ? nullptr : &it[0];
@@ -230,7 +231,8 @@ int main(int argc, char **argv) {
             x = next; ++depth;
         }
         const TransferItem *A = nullptr;
-        for (const TransferItem &k : it.value(0).kids) if (k.name == "A.txt") A = &k;
+        const auto filesInside = it.value(0).kids;
+        for (const TransferItem &k : filesInside) if (k.name == "A.txt") A = &k;
         CHECK(A && A->data == "a" && A->hostPath == QFileInfo(h + "/A.txt").absoluteFilePath() && A->when == QFileInfo(h + "/A.txt").lastModified(),
               "a file inside: its data, absolute host path and date");
 
@@ -250,7 +252,8 @@ int main(int argc, char **argv) {
         it = readHost({h + "/A.txt", h + "/a.inf", h}, o, &errors);
         CHECK(it.size() == 2 && it[0].name == "RENAMED" && it[0].sourceFs == "adfs" && it[0].data == "a", "the hook fills in an item (and the file is read after it)");
         bool infIn = false;
-        for (const TransferItem &k : it.value(1).kids) if (k.name.endsWith(".inf")) infIn = true;
+        const auto kidsLeft = it.value(1).kids;
+        for (const TransferItem &k : kidsLeft) if (k.name.endsWith(".inf")) infIn = true;
         CHECK(!infIn && seen.contains("a.inf*") && seen.contains("a.inf") && seen.contains("A.txt*") && !seen.join(" ").contains("+data"),
               qPrintable("the hook leaves files out, named or inside, and is told which were named: " + seen.join(" ")));
 

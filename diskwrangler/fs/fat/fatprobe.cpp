@@ -51,7 +51,7 @@ int sideScore(const device::Container &orig, quint64 full, const device::SideOrd
         if (depth > 16) return true;
         QVector<DEntry> L;
         if (!v.listDir(dir, &L, &e)) return false;
-        for (const DEntry &x : L) {
+        for (const DEntry &x : std::as_const(L)) {
             if (!x.isDir() || x.name == "." || x.name == "..") continue;
             QVector<DEntry> C;
             if (!v.listDir(x.cluster, &C, &e)) return false;

@@ -73,7 +73,8 @@ bool Volume::toRaw(const QString &name, QByteArray *raw, QString *why) {
     QString base = dot < 0 ? n : n.left(dot), ext = dot < 0 ? QString() : n.mid(dot + 1);
     if (base.isEmpty() || base.size() > 8) { if (why) *why = "base name must be 1-8 characters"; return false; }
     if (ext.size() > 3) { if (why) *why = "extension must be at most 3 characters"; return false; }
-    for (QChar c : base + ext)
+    const QString chars = base + ext;
+    for (QChar c : chars)
         if (!dosChar(c)) { if (why) *why = QString("character '%1' is not allowed in DOS names").arg(c); return false; }
     QByteArray r(11, ' ');
     for (int i = 0; i < base.size(); ++i) r[i] = base[i].toLatin1();
@@ -277,7 +278,7 @@ bool Volume::alloc(quint32 n, QVector<quint32> *out) {
 bool Volume::freeChain(quint32 start, QString *err) {
     QVector<quint32> ch;
     if (!chain(start, &ch, err)) return false;
-    for (quint32 c : ch) fatSet(c, 0);
+    for (quint32 c : std::as_const(ch)) fatSet(c, 0);
     return true;
 }
 
@@ -305,7 +306,7 @@ bool Volume::dirRegions(quint32 dir, QVector<Region> *out, QString *err) const {
     if (dir == 0) { out->append(Region{rootOff(), m_rootEnt * 32}); return true; }
     QVector<quint32> ch;
     if (!chain(dir, &ch, err)) return false;
-    for (quint32 c : ch) out->append(Region{clusterOff(c), clusterBytes()});
+    for (quint32 c : std::as_const(ch)) out->append(Region{clusterOff(c), clusterBytes()});
     return true;
 }
 
@@ -420,7 +421,7 @@ bool Volume::setLabel(const QString &label, QString *err) { return canWrite(err)
 bool Volume::setLabelInner(const QString &label, QString *err) {
     QString L = label.toUpper().trimmed();
     if (L.size() > 11) { *err = "a volume label can be at most 11 characters"; return false; }
-    for (QChar c : L)
+    for (QChar c : std::as_const(L))
         if (!(dosChar(c) || c == ' ' || c == '.')) { *err = QString("character '%1' is not allowed in a volume label").arg(c); return false; }
     QVector<Region> rg;
     QByteArray dd;
@@ -536,7 +537,7 @@ bool Volume::removeTree(quint32 cluster, int depth, QString *err) {
     if (depth > 32) { *err = "directory nesting too deep"; return false; }
     QVector<DEntry> v;
     if (!listDir(cluster, &v, err)) return false;
-    for (const DEntry &e : v) {
+    for (const DEntry &e : std::as_const(v)) {
         if (e.name == "." || e.name == "..") continue;
         if (e.isDir()) { if (e.cluster >= 2 && !removeTree(e.cluster, depth + 1, err)) return false; }
         else if (e.cluster >= 2 && !freeChain(e.cluster, err)) return false;
@@ -631,7 +632,7 @@ Report Volume::check() {
             QVector<quint32> ch;
             if (!chain(e.cluster, &ch, &err)) { r.errors << path + ": " + err; continue; }
             bool crossed = false;
-            for (quint32 c : ch) {
+            for (quint32 c : std::as_const(ch)) {
                 if (owner[int(c)]) { crossed = true; break; }
                 owner[int(c)] = 1;
             }
@@ -737,7 +738,7 @@ void Volume::usage(fs::UsageSink *sink) const {
             QVector<quint32> ch;
             QString e;
             if (chain(dir, &ch, &e))
-                for (quint32 c : ch) { reached[int(c)] = true; mark(clusterOff(c), clusterBytes(), fs::Use::Directory, owner); }
+                for (quint32 c : std::as_const(ch)) { reached[int(c)] = true; mark(clusterOff(c), clusterBytes(), fs::Use::Directory, owner); }
         }
         for (int i = 0; i + 32 <= data.size(); i += 32) {
             const char *p = data.constData() + i;
@@ -758,7 +759,7 @@ void Volume::usage(fs::UsageSink *sink) const {
             QVector<quint32> ch;
             QString e;
             if (!chain(d.cluster, &ch, &e)) continue;
-            for (quint32 c : ch) { reached[int(c)] = true; mark(clusterOff(c), clusterBytes(), fs::Use::File, owner); }
+            for (quint32 c : std::as_const(ch)) { reached[int(c)] = true; mark(clusterOff(c), clusterBytes(), fs::Use::File, owner); }
         }
     });
     for (quint32 c = 2; c <= maxCluster(); ++c) {
@@ -812,7 +813,7 @@ QHash<quint32, QString> Volume::clusterOwners() const {
         QVector<quint32> ch;
         QString e;
         chain(start, &ch, &e);               // as far as it goes
-        for (quint32 c : ch) if (!owners.contains(c)) owners.insert(c, "/" + path.toString('/'));
+        for (quint32 c : std::as_const(ch)) if (!owners.contains(c)) owners.insert(c, "/" + path.toString('/'));
     };
     walkDirs([&](quint32 dir, const fs::Path &path, const QVector<Region> &, const QByteArray &data) {
         if (dir != 0) own(dir, path);

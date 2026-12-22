@@ -23,7 +23,8 @@ namespace fs {
 
 Path Path::fromString(const QString &s, QChar sep) {
     Path p;
-    for (const QString &x : s.split(sep))
+    const auto names = s.split(sep);
+    for (const QString &x : names)
         if (!x.isEmpty()) p.parts << x;
     return p;
 }
@@ -56,7 +57,7 @@ bool Volume::stat(const Path &node, Entry *out, QString *err) const {
     QVector<Entry> l;
     if (!list(node.parent(), &l, err)) return false;
     const Qt::CaseSensitivity cs = names().caseSensitivity();
-    for (const Entry &e : l)
+    for (const Entry &e : std::as_const(l))
         if (e.name.compare(node.name(), cs) == 0) { *out = e; return true; }
     *err = "not found: " + node.toString();
     return false;

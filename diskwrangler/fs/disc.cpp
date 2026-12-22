@@ -22,7 +22,7 @@ namespace fs {
 
 bool Disc::reloadAll(QString *err) {
     bool ok = true;
-    for (const Mount &m : m_mounts) {
+    for (const Mount &m : std::as_const(m_mounts)) {
         QString e;
         if (m.vol && !m.vol->reload(&e)) {
             if (ok && err) *err = m.label + ": " + e;

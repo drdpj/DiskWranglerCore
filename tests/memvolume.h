@@ -111,7 +111,8 @@ public:
         const QString k = key(p);
         if (!m_nodes.contains(k)) { *err = "no such file: " + k; return false; }
         if (m_nodes[k].locked) { *err = k + " is locked"; return false; }
-        for (const QString &c : m_nodes.keys()) if (c.startsWith(k + "/")) m_nodes.remove(c);
+        const auto names = m_nodes.keys();
+        for (const QString &c : names) if (c.startsWith(k + "/")) m_nodes.remove(c);
         m_nodes.remove(k);
         return store(err);
     }
@@ -129,7 +130,8 @@ public:
             *err = "no such directory: " + key(to.parent());
             return false;
         }
-        for (const QString &c : m_nodes.keys())
+        const auto names = m_nodes.keys();
+        for (const QString &c : names)
             if (c.startsWith(f + "/")) { m_nodes[t + c.mid(f.size())] = m_nodes[c]; m_nodes.remove(c); }
         m_nodes[t] = m_nodes[f];
         m_nodes.remove(f);

@@ -225,7 +225,7 @@ inline void setupTreeColumnsFrom(QTreeWidget *t, const Columns &cols) {
         ++i;
     }
     int least = 0;
-    for (int m : minimums) least = least ? qMin(least, m) : m;
+    for (int m : std::as_const(minimums)) least = least ? qMin(least, m) : m;
     h->setMinimumSectionSize(qMax(1, least));   // the drag itself stops there; TreeColumnFit holds each column to its own
     delete t->findChild<QObject *>(TreeColumnFit::Name, Qt::FindDirectChildrenOnly);   // no Q_OBJECT: found by name
     new TreeColumnFit(t, minimums);

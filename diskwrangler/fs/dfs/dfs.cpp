@@ -208,10 +208,12 @@ bool watfordCatalogue(const QByteArray &t, quint32 *sectors) {
     s1x[6] = char((quint8(s1[6]) & ~3) | ((sec >> 8) & 3));
     s1x[7] = char(sec & 0xFF);
     if (!plausibleCatalogue(s0, s1x)) return false;
+    const auto first = parseEntries(s0, s1);
     // On a 62-file disc sectors 2-3 are catalogue: a file there (other than Watford's guard entry) means the &AA
     // bytes are just that file's data on an ordinary disc.
-    for (const File &f : parseEntries(s0, s1)) if (f.start < 4 && !isGuard(f)) return false;
-    for (const File &f : parseEntries(s2, s3)) if (f.start < 4) return false;
+    for (const File &f : first) if (f.start < 4 && !isGuard(f)) return false;
+    const auto second = parseEntries(s2, s3);
+    for (const File &f : second) if (f.start < 4) return false;
     if (sectors) *sectors = sec;
     return true;
 }
@@ -491,7 +493,7 @@ bool Disc::addInner(QChar dir, const QString &name, const QByteArray &data, quin
     quint32 n = quint32((data.size() + SectorSize - 1) / SectorSize), start = 0;
     if (n == 0) {
         start = firstData();
-        for (const File &f : m_files) start = qMax(start, f.start);       // harmless address for an empty file
+        for (const File &f : std::as_const(m_files)) start = qMax(start, f.start);       // harmless address for an empty file
         if (start > capacity(*this, m_lay)) start = firstData();
     } else if (!findGap(n, &start)) {
         *err = QString("not enough contiguous free space on the DFS disc for '%1' (needs %2 sectors; largest free block %3, total free %4)")

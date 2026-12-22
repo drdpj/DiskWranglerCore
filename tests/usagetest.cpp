@@ -75,7 +75,7 @@ static QMap<QString, QByteArray> contents(const fs::Disc &d) {
             QVector<fs::Entry> l;
             QString e;
             if (!v->list(dir, &l, &e)) { out[QString("%1:%2 LIST FAILED").arg(m).arg(dir.toString())] = e.toUtf8(); return; }
-            for (const fs::Entry &x : l) {
+            for (const fs::Entry &x : std::as_const(l)) {
                 const fs::Path p = dir.child(x.name);
                 if (x.isDir()) { walk(p); continue; }
                 QByteArray b;
@@ -562,12 +562,13 @@ int main(int argc, char **argv) {
         QString why;
         CHECK(vol->canUndelete(&why), "FAT can undelete");
         auto find = [&](const QString &text) {
-            for (const fs::Deleted &x : vol->deleted()) if (x.text == text) return x;
+            const auto deleted = vol->deleted();
+            for (const fs::Deleted &x : deleted) if (x.text == text) return x;
             return fs::Deleted();
         };
         QVector<fs::Deleted> l = vol->deleted();
         QStringList texts;
-        for (const fs::Deleted &x : l) texts << x.text + (x.restorable ? "" : "!");
+        for (const fs::Deleted &x : std::as_const(l)) texts << x.text + (x.restorable ? "" : "!");
         CHECK(texts == QStringList({"/?AA.TXT", "/?CC.TXT", "/?MPTY.TXT", "/SUB/?N.DAT"}), "deleted: " + texts.join(", "));
         fs::Deleted a = find("/?AA.TXT");
         CHECK(a.restorable && a.askName && !a.askUser && a.size == 3000 && a.units == 6 && a.owner == fs::Path({"?AA.TXT"}),

@@ -77,7 +77,8 @@ Verdict detect(const ProbeContext &ctx, const QVector<const Probe *> &probes) {
     QVector<Candidate> all;
     for (const Probe *p : probes) {
         if (!p) continue;
-        for (Candidate c : p->probe(ctx)) {
+        const auto found = p->probe(ctx);
+        for (Candidate c : found) {
             c.probe = p->id();
             all.append(c);
         }

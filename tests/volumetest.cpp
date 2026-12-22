@@ -60,7 +60,7 @@ public:
     bool write(const Path &, const QString &name, const QByteArray &data, const AttrValues &a, const QDateTime &, bool, QString *err) override {
         if (m_files.size() >= 8) { *err = "directory full"; return false; }
         int start = 1;
-        for (const F &f : m_files) start = qMax(start, f.start + (f.len + 255) / 256);
+        for (const F &f : std::as_const(m_files)) start = qMax(start, f.start + (f.len + 255) / 256);
         if (!m_c->writeStored(qint64(start) * 256, data, err)) return false;
         if (failAfterData) { *err = "failed half way"; return false; }
         F f; f.name = name; f.start = start; f.len = data.size(); f.flag = a.value("flag").toBool();

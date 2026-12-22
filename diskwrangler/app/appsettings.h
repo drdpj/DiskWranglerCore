@@ -120,7 +120,8 @@ public:
         {
             QSettings ini(f, IniFormat);
             AppSettings current;
-            for (const QString &k : current.allKeys()) ini.setValue(k, current.value(k));
+            const auto keys = current.allKeys();
+            for (const QString &k : keys) ini.setValue(k, current.value(k));
             ini.sync();
             if (ini.status() != NoError) {
                 if (!existed) QFile::remove(f);

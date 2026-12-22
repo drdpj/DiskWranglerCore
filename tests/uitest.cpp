@@ -89,7 +89,8 @@ struct AllViewer : FileViewer {
 static QLabel *info(QWidget *w) { return w->findChildren<QLabel *>().last(); }      // the line under the text is the last label
 
 static QCheckBox *box(QWidget *w, const QString &label) {
-    for (QCheckBox *b : w->findChildren<QCheckBox *>()) if (b->text() == label) return b;
+    const auto boxes = w->findChildren<QCheckBox *>();
+    for (QCheckBox *b : boxes) if (b->text() == label) return b;
     return nullptr;
 }
 
@@ -159,7 +160,8 @@ protected:
     bool listChildren(int, const dw::fs::Path &dir, int) const override { return dir.name() != noChildren; }
     QVector<Item> deleteItems() const override {
         QVector<Item> v;
-        for (const dw::ui::PaneRow &r : selectedRows()) if (!r.root) v << Item(r.mount, r.path);
+        const auto rows = selectedRows();
+        for (const dw::ui::PaneRow &r : rows) if (!r.root) v << Item(r.mount, r.path);
         return v;
     }
     bool confirmDelete(const QVector<Item> &) override { ++deleteAsked; return deleteAnswer; }
@@ -271,7 +273,8 @@ public:
             b->setProperty("answered", true);
             QStringList names;
             QAbstractButton *pick = nullptr;
-            for (QAbstractButton *x : b->buttons()) {
+            const auto buttons = b->buttons();
+            for (QAbstractButton *x : buttons) {
                 const QString n = x->text().remove('&');
                 names << n;
                 if (!pick && n == answers.first()) pick = x;
@@ -1159,7 +1162,7 @@ static void sixcTests() {
         CHECK(log == QStringList({"this:a.img", "new:b.img", "new:c.img"}), qPrintable("the first here, the rest in new windows; folders and skipped files left: " + log.join(",")));
         CHECK(w.made.size() == 3 && !w.made[1]->isVisible() && w.made[0]->isVisible() && w.made[2]->isVisible(),
               "a new window whose disc didn't open is closed again (closeFailedWindow)");
-        for (OpensWindow *x : w.made) delete x;
+        for (OpensWindow *x : std::as_const(w.made)) delete x;
         // a window with a disc: droppedOnDisc (the default does nothing)
         memvol::MemDocument open1(1);
         DropWindow dw(&open1);
@@ -1170,7 +1173,8 @@ static void sixcTests() {
         CHECK(MadeWindow::count == 1 && m->isVisible() && m->testAttribute(Qt::WA_DeleteOnClose), "makeWindow: shown, deleted when closed");
         m->newWindow();
         CHECK(MadeWindow::count == 2, "New window: createWindow");
-        for (DW *x : DW::all()) if (dynamic_cast<MadeWindow *>(x)) x->close();
+        const auto windows = DW::all();
+        for (DW *x : windows) if (dynamic_cast<MadeWindow *>(x)) x->close();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         CHECK(std::none_of(DW::all().begin(), DW::all().end(), [](DW *x) { return dynamic_cast<MadeWindow *>(x) != nullptr; }), "and closed, they are deleted");
     }
@@ -1196,7 +1200,8 @@ public:
                                        0x00, 0xA0, 0xF8, 40, 0, 32, 0, 1, 0};
         boot.replace(0, 28, QByteArray(reinterpret_cast<const char *>(big ? large : small), 28));
         boot[510] = char(0x55); boot[511] = char(0xAA);
-        for (int fat : big ? QVector<int>{1, 41} : QVector<int>{1, 4}) {
+        const auto fats = big ? QVector<int>{1, 41} : QVector<int>{1, 4};
+        for (int fat : fats) {
             boot[fat * 512] = char(big ? 0xF8 : 0xF9);
             for (int k = 1; k < (big ? 4 : 3); ++k) boot[fat * 512 + k] = char(0xFF);
         }
@@ -1477,7 +1482,8 @@ static void undeleteTests() {
             ui::UndeleteDialog dlg(&w, v, l[0]);
             QLineEdit *name = dlg.findChild<QLineEdit *>();
             QPushButton *ok = nullptr;
-            for (QPushButton *b : dlg.findChildren<QPushButton *>()) if (b->text() == "Undelete") ok = b;
+            const auto buttons = dlg.findChildren<QPushButton *>();
+            for (QPushButton *b : buttons) if (b->text() == "Undelete") ok = b;
             CHECKQ(name && ok && name->text() == "?ONE.TXT" && !ok->isEnabled() && name->selectedText() == "?",
                    "the dialog: the name with its ? selected, Undelete greyed until it is replaced");
             if (name && ok) {

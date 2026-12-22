@@ -274,7 +274,7 @@ QVector<Path> matchPaths(const VolRef &r, const Path &p) {
             }
             QVector<fs::Entry> l;
             if (!r.v->list(base, &l, &why)) continue;
-            for (const fs::Entry &e : l)
+            for (const fs::Entry &e : std::as_const(l))
                 if (wildcardMatch(part, e.name, cs)) next << base.child(e.name);
         }
         cur = next;
@@ -316,7 +316,8 @@ bool expandPaths(Ctx &c, const VolRef &r, const QString &text, PathUse use, QVec
 }
 
 bool isLockedEntry(const VolRef &r, const fs::Entry &e) {
-    for (const fs::AttrSpec &s : r.v->fileAttrs())
+    const auto specs = r.v->fileAttrs();
+    for (const fs::AttrSpec &s : specs)
         if (s.type == fs::AttrSpec::Bool && (s.key == "locked" || s.key == "readonly") && e.attrs.value(s.key).toBool()) return true;
     return false;
 }
@@ -325,7 +326,7 @@ bool anyLockedBelow(const VolRef &r, const Path &dir) {
     QVector<fs::Entry> l;
     QString why;
     if (!r.v->list(dir, &l, &why)) return false;
-    for (const fs::Entry &e : l) {
+    for (const fs::Entry &e : std::as_const(l)) {
         if (isLockedEntry(r, e)) return true;
         if (e.isDir() && anyLockedBelow(r, dir.child(e.name))) return true;
     }
@@ -354,7 +355,7 @@ bool exportItem(Ctx &c, const VolRef &r, const Path &dir, const fs::Entry &e, Tr
     if (e.isDir()) {
         QVector<fs::Entry> l;
         if (!r.v->list(p, &l, &why)) { c.fail(ExitFailed, QString("%1: %2").arg(r.v->displayPath(p), why), r.v->displayPath(p)); return false; }
-        for (const fs::Entry &k : l) {
+        for (const fs::Entry &k : std::as_const(l)) {
             TransferItem kid;
             if (!exportItem(c, r, p, k, &kid)) return false;
             t.kids.append(kid);
@@ -386,7 +387,7 @@ bool exportNode(Ctx &c, const VolRef &r, const Path &p, QVector<TransferItem> *o
     QVector<fs::Entry> l;
     QString why;
     if (!r.v->list(Path(), &l, &why)) { c.fail(ExitFailed, why); return false; }
-    for (const fs::Entry &e : l) {
+    for (const fs::Entry &e : std::as_const(l)) {
         TransferItem t;
         if (!exportItem(c, r, Path(), e, &t)) return false;
         out->append(t);
@@ -402,12 +403,12 @@ QString attrSummary(const VolRef &r, const fs::Entry &e) {
     if (!order.isEmpty()) {
         QVector<fs::AttrSpec> sorted;
         for (const QString &k : order)
-            for (const fs::AttrSpec &a : specs) if (a.key == k) sorted << a;
-        for (const fs::AttrSpec &a : specs) if (!order.contains(a.key)) sorted << a;
+            for (const fs::AttrSpec &a : std::as_const(specs)) if (a.key == k) sorted << a;
+        for (const fs::AttrSpec &a : std::as_const(specs)) if (!order.contains(a.key)) sorted << a;
         specs = sorted;
     }
     QString s;
-    for (const fs::AttrSpec &a : specs)
+    for (const fs::AttrSpec &a : std::as_const(specs))
         if (a.type == fs::AttrSpec::Bool && a.column && !a.letter.isEmpty() && e.attrs.value(a.key).toBool() && (!e.isDir() || a.dirs))
             s += a.letter;
     return s;
@@ -439,7 +440,7 @@ void fillInfo(Ctx &c, const Parsed &p, Result *res) {
             if (i < 0) { c.fail(ExitUsage, err); return; }
             which << i;
         }
-        for (int i : which) {
+        for (int i : std::as_const(which)) {
             const fs::Disc::Mount &m = c.img->disc().mounts()[i];
             QJsonObject v;
             v["vol"] = c.img->volName(i);
@@ -481,7 +482,8 @@ void infoText(Ctx &c, const Result &res) {
     if (!ch.isEmpty()) detection += QString(": %1 (%2)").arg(ch["description"].toString(), ch["tier"].toString());
     line(detection);
     QStringList notes;
-    for (const QJsonValue &n : ch["notes"].toArray()) if (!n.toString().isEmpty()) { notes << n.toString(); indented(n.toString()); }
+    const auto noteList = ch["notes"].toArray();
+    for (const QJsonValue &n : noteList) if (!n.toString().isEmpty()) { notes << n.toString(); indented(n.toString()); }
     const QJsonArray cands = res["candidates"].toArray();
     for (int i = 0; i < cands.size(); ++i) {
         if (i == c.outcome.chosen) continue;
@@ -511,12 +513,14 @@ void infoText(Ctx &c, const Result &res) {
 
     if (app.contains("fromLibrary") && !app["fromLibrary"].toBool() && !fmt["diskdef"].toString().isEmpty()) {
         line("definition:");
-        for (const QString &l : fmt["diskdef"].toString().split('\n')) indented(l);
+        const auto lines = fmt["diskdef"].toString().split('\n');
+        for (const QString &l : lines) indented(l);
         indented("To change this disc, save the definition to a file, give it a name,");
         indented("and pass --diskdefs=FILE --format=NAME with each command.");
     }
 
-    for (const QJsonValue &v : res["volumes"].toArray()) {
+    const auto volumes = res["volumes"].toArray();
+    for (const QJsonValue &v : volumes) {
         const QJsonObject o = v.toObject(), i = o["info"].toObject();
         QString head = QString("volume %1: %2 (%3)").arg(o["vol"].toString(), o["label"].toString(), o["fsId"].toString());
         for (int m = 0; m < c.img->disc().mounts().size(); ++m) {
@@ -611,7 +615,8 @@ void emitEntry(const VolRef &r, const Path &dir, const fs::Entry &e, bool withVo
     row.name = (withVol ? r.name + ":" : QString()) + r.v->displayPath(e.label.isEmpty() ? p : dir.child(e.label));
     row.type = e.isDir() ? "D" : "";
     row.attrs = attrSummary(r, e);
-    for (const fs::AttrSpec &a : r.v->fileAttrs())
+    const auto specs = r.v->fileAttrs();
+    for (const fs::AttrSpec &a : specs)
         if (a.type == fs::AttrSpec::Bool && a.column && !a.letter.isEmpty()) ++row.attrWidth;
     if (!e.isDir()) row.size = (e.sizeExact || !r.v->marksInexactSizes() ? QString() : QString("~")) + QString::number(e.size);
     if (e.modified.isValid()) row.date = e.modified.toString("yyyy-MM-dd HH:mm");
@@ -663,7 +668,7 @@ bool listChildren(Ctx &c, const VolRef &r, const Path &dir, bool recursive, bool
     QString why;
     if (!r.v->list(dir, &l, &why)) { c.fail(ExitFailed, QString("%1: %2").arg(r.v->displayPath(dir), why), r.v->displayPath(dir)); return false; }
     const fs::Caps caps = r.v->caps();
-    for (const fs::Entry &e : l) {
+    for (const fs::Entry &e : std::as_const(l)) {
         if (dir.isRoot() && caps.namespaces && !caps.dirs && e.kind == NodeKind::Namespace) {      // CP/M: every user's files
             if (!listChildren(c, r, dir.child(e.name), recursive, withVol, out)) return false;
             continue;
@@ -715,7 +720,7 @@ bool lsDeleted(Ctx &c, const QVector<int> &which, bool all, Result *res) {
     Result o;
     o["entries"] = entries;
     *res = o;
-    if (!c.g.json && !c.g.quiet) for (const QString &l : text) printf("%s\n", qPrintable(l));
+    if (!c.g.json && !c.g.quiet) for (const QString &l : std::as_const(text)) printf("%s\n", qPrintable(l));
     return true;
 }
 
@@ -738,7 +743,7 @@ bool cmdLs(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         return lsDeleted(c, which, all, res);
     }
     LsOut out;
-    for (int i : which) {
+    for (int i : std::as_const(which)) {
         VolRef r;
         if (!resolveVol(c, c.img.get(), c.img->volName(i), false, &r)) return false;
         const bool rec = p.has("recursive");
@@ -751,7 +756,7 @@ bool cmdLs(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         for (const QString &text : pos) {
             QVector<Path> nodes;
             if (!expandPaths(c, r, text, PathUse::Read, &nodes)) return false;
-            for (const Path &n : nodes) {
+            for (const Path &n : std::as_const(nodes)) {
                 fs::Entry e;
                 QString why;
                 if (!statNode(r, n, &e, &why)) { c.fail(ExitNotFound, QString("%1: not found").arg(text)); return false; }
@@ -764,9 +769,10 @@ bool cmdLs(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     o["entries"] = out.entries;
     *res = o;
     if (!c.g.json && !c.g.quiet)
-        for (const LsBlock &b : out.blocks) {
+        for (const LsBlock &b : std::as_const(out.blocks)) {
             if (!b.header.isEmpty()) printf("%s\n", qPrintable(b.header));
-            for (const QString &line : lsLines(b.rows)) printf("%s\n", qPrintable(line));
+            const auto lines = lsLines(b.rows);
+            for (const QString &line : lines) printf("%s\n", qPrintable(line));
         }
     return true;
 }
@@ -785,7 +791,8 @@ bool collectFiles(const QString &dir, const QString &rel, QStringList *out) {
 
 // The folders in dir with nothing in them.
 void collectEmptyDirs(const QString &dir, const QString &rel, QStringList *out) {
-    for (const QFileInfo &f : QDir(dir).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name)) {
+    const auto dirs = QDir(dir).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
+    for (const QFileInfo &f : dirs) {
         const QString r = rel.isEmpty() ? f.fileName() : rel + "/" + f.fileName();
         if (QDir(f.absoluteFilePath()).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden)) out->append(r);
         else collectEmptyDirs(f.absoluteFilePath(), r, out);
@@ -813,7 +820,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     for (int i = 0; i + 1 < pos.size(); ++i) {
         QVector<Path> nodes;
         if (!expandPaths(c, r, pos[i], PathUse::Read, &nodes)) return false;
-        for (const Path &n : nodes) {
+        for (const Path &n : std::as_const(nodes)) {
             if (!exportNode(c, r, n, &items)) return false;
             froms << r.v->displayPath(n);
         }
@@ -841,7 +848,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     int code = ExitFailed;
     if (go.userFolders == "auto") {          // a folder per user when the files come from more than one user area
         QSet<int> users;
-        for (const TransferItem &t : items) if (t.attrs.contains("cpm")) users.insert(t.attrs.value("cpm").value("user").toInt());
+        for (const TransferItem &t : std::as_const(items)) if (t.attrs.contains("cpm")) users.insert(t.attrs.value("cpm").value("user").toInt());
         go.userFolders = users.size() > 1 ? "on" : "off";
     }
     std::shared_ptr<xfer::HostPolicy> policy = c.be()->hostPolicy(go, &err, &code);
@@ -861,7 +868,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     QStringList files;
     collectFiles(stage, QString(), &files);
     QSet<QString> skipped;
-    for (const QString &f : files) {
+    for (const QString &f : std::as_const(files)) {
         const QString dest = QDir(hostDir).filePath(f);
         if (!QFileInfo::exists(dest) && !QFileInfo(dest).isSymLink()) continue;
         if (skip) { skipped.insert(f); continue; }
@@ -871,14 +878,14 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
             return false;
         }
     }
-    for (const QString &f : files)                             // an .inf goes with its file
+    for (const QString &f : std::as_const(files))                             // an .inf goes with its file
         if (f.endsWith(".inf", Qt::CaseInsensitive) && skipped.contains(f.left(f.size() - 4))) skipped.insert(f);
     QJsonArray written;
     QVector<Change> changes;
     if (!c.g.dryRun) {
         QStringList empty;
         collectEmptyDirs(stage, QString(), &empty);
-        for (const QString &f : empty)
+        for (const QString &f : std::as_const(empty))
             if (!QDir().mkpath(QDir(hostDir).filePath(f))) {
                 QDir(stage).removeRecursively();
                 c.fail(ExitFailed, QString("cannot create the folder %1").arg(QDir::toNativeSeparators(QDir(hostDir).filePath(f))));
@@ -886,7 +893,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
             }
     }
     const QHash<QString, QString> fromOf = writtenFrom(items, jsonItems);
-    for (const QString &f : files) {
+    for (const QString &f : std::as_const(files)) {
         const QString dest = QDir(hostDir).filePath(f);
         const bool sidecar = f.endsWith(".inf", Qt::CaseInsensitive) && files.contains(f.left(f.size() - 4));
         if (skipped.contains(f)) { changes << makeChange("skip", r, f, QString(), "exists"); continue; }
@@ -912,7 +919,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     QString manifest;
     if (p.has("manifest") && !c.g.dryRun) {
         QJsonArray kept;
-        for (const QJsonValue &ji : jsonItems)
+        for (const QJsonValue &ji : std::as_const(jsonItems))
             if (!skipped.contains(ji.toObject()["path"].toString())) kept.append(ji);
         const QByteArray doc = xfer::makeJson(kept, hostDir, c.imagePath, r.v->fsId(), c.app.program.name);
         manifest = p.value("manifest");
@@ -929,7 +936,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     o["written"] = written;
     o["manifest"] = manifest.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(manifest);
     *res = o;
-    if (!c.g.json && !c.g.quiet) for (const QJsonValue &w : written) printf("%s\n", qPrintable(w.toObject()["host"].toString()));
+    if (!c.g.json && !c.g.quiet) for (const QJsonValue &w : std::as_const(written)) printf("%s\n", qPrintable(w.toObject()["host"].toString()));
     return true;
 }
 
@@ -965,7 +972,7 @@ bool runImport(Ctx &c, const VolRef &dest, QVector<TransferItem> &items, const Q
     xfer::ImportError ie;
     const bool ok = imp.import(items, froms, dir, &ir, &ie);
     c.addChanges(ir.changes);
-    for (const QString &w : ir.warnings) c.warn(w);
+    for (const QString &w : std::as_const(ir.warnings)) c.warn(w);
     *res = ir.json();
     if (!ok) {
         c.err.code = exitForImport(ie.kind);
@@ -974,7 +981,7 @@ bool runImport(Ctx &c, const VolRef &dest, QVector<TransferItem> &items, const Q
         return false;
     }
     if (!c.g.json && !c.g.quiet)
-        for (const Change &ch : ir.changes) printf("%s %s\n", qPrintable(ch.op), qPrintable(ch.path));
+        for (const Change &ch : std::as_const(ir.changes)) printf("%s %s\n", qPrintable(ch.op), qPrintable(ch.path));
     return true;
 }
 
@@ -1003,7 +1010,7 @@ bool cmdPut(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         QString err;
         int code = ExitFailed;
         if (!c.be()->readHost(hostPaths, po, &items, &warns, &err, &code)) { c.fail(code, err); return false; }
-        for (const QString &w : warns) c.warn(w);
+        for (const QString &w : std::as_const(warns)) c.warn(w);
         for (int i = 0; i < items.size(); ++i) froms << (items.size() == hostPaths.size() ? hostPaths[i] : items[i].name);
     }
     for (const QString &doc : retro) {
@@ -1012,20 +1019,21 @@ bool cmdPut(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         QVector<TransferItem> di;
         QString err;
         if (!xfer::readJson(f.readAll(), &di, &err)) { c.fail(ExitFailed, QString("%1: %2").arg(doc, err), doc); return false; }
-        for (const TransferItem &t : di) { items.append(t); froms << doc + ":" + t.name; }
+        for (const TransferItem &t : std::as_const(di)) { items.append(t); froms << doc + ":" + t.name; }
     }
     return runImport(c, r, items, froms, dir, io, res);
 }
 
 bool unlockBelow(Ctx &c, const VolRef &r, const Path &node, const fs::Entry &e) {
     QString why;
-    for (const fs::AttrSpec &s : r.v->fileAttrs())
+    const auto specs = r.v->fileAttrs();
+    for (const fs::AttrSpec &s : specs)
         if (s.type == fs::AttrSpec::Bool && (s.key == "locked" || s.key == "readonly") && e.attrs.value(s.key).toBool())
             if (!r.v->setAttrs(node, {{s.key, false}}, &why)) { c.fail(ExitFailed, QString("%1: %2").arg(r.v->displayPath(node), why)); return false; }
     if (e.isDir()) {
         QVector<fs::Entry> l;
         if (r.v->list(node, &l, &why))
-            for (const fs::Entry &k : l) if (!unlockBelow(c, r, node.child(k.name), k)) return false;
+            for (const fs::Entry &k : std::as_const(l)) if (!unlockBelow(c, r, node.child(k.name), k)) return false;
     }
     return true;
 }
@@ -1040,7 +1048,7 @@ bool cmdRm(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     if (r.v->caps().ordered) {
         QHash<QString, int> at;
         QSet<QString> listed;
-        for (const Path &n : nodes) {
+        for (const Path &n : std::as_const(nodes)) {
             const QString dir = n.parent().toString(QChar(0));
             if (listed.contains(dir)) continue;
             listed.insert(dir);
@@ -1050,14 +1058,14 @@ bool cmdRm(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
             for (int i = 0; i < l.size(); ++i) at.insert(n.parent().child(l[i].name).toString(QChar(0)), i);
         }
         QVector<Path> once;
-        for (const Path &n : nodes) if (!once.contains(n)) once << n;
+        for (const Path &n : std::as_const(nodes)) if (!once.contains(n)) once << n;
         std::stable_sort(once.begin(), once.end(), [&](const Path &a, const Path &b) {
             return at.value(a.toString(QChar(0)), -1) > at.value(b.toString(QChar(0)), -1);
         });
         nodes = once;
     }
     int removed = 0;
-    for (const Path &n : nodes) {
+    for (const Path &n : std::as_const(nodes)) {
         fs::Entry e;
         QString why;
         if (!statNode(r, n, &e, &why)) continue;                // gone with a directory removed before it
@@ -1160,7 +1168,7 @@ bool cmdAttr(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     const QVector<fs::AttrSpec> specs = r.v->fileAttrs();
     if (sets.isEmpty()) {
         QJsonArray entries;
-        for (const Path &n : nodes) {
+        for (const Path &n : std::as_const(nodes)) {
             fs::Entry e;
             QString why;
             if (!statNode(r, n, &e, &why)) { c.fail(ExitNotFound, QString("%1: not found").arg(r.v->displayPath(n))); return false; }
@@ -1193,7 +1201,7 @@ bool cmdAttr(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         values[spec->key] = v;
         keys << spec->key + "=" + text;
     }
-    for (const Path &n : nodes) {
+    for (const Path &n : std::as_const(nodes)) {
         fs::Entry e;
         QString why;
         if (!statNode(r, n, &e, &why)) { c.fail(ExitNotFound, QString("%1: not found").arg(r.v->displayPath(n))); return false; }
@@ -1215,7 +1223,7 @@ const fs::AttrSpec *volumeSpec(const fs::Volume *v, const QStringList &keys) {
     static QVector<fs::AttrSpec> hold;
     hold = v->volumeAttrs();
     for (const QString &k : keys)
-        for (const fs::AttrSpec &s : hold) if (s.key == k) return &s;
+        for (const fs::AttrSpec &s : std::as_const(hold)) if (s.key == k) return &s;
     return nullptr;
 }
 
@@ -1275,15 +1283,18 @@ bool cmdNew(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         QStringList warnings;
         int code = ExitFailed;
         const bool loaded = c.be()->loadDiskdefs(c.g.diskdefs, &warnings, &why, &code);
-        for (const QString &w : warnings) c.warn(w);
+        for (const QString &w : std::as_const(warnings)) c.warn(w);
         if (!loaded) { c.fail(code, why); return false; }
     }
     if (p.has("list")) {
         Result o;
         o["formats"] = c.be()->formats();
         *res = o;
-        if (!c.g.json && !c.g.quiet)
-            for (const QJsonValue &f : c.be()->formats()) printf("%s\n", qPrintable(f.toObject().contains("id") ? f.toObject()["id"].toString() : f.toObject()["name"].toString()));
+        if (!c.g.json && !c.g.quiet) {
+            const auto formats = c.be()->formats();
+            for (const QJsonValue &f : formats)
+                printf("%s\n", qPrintable(f.toObject().contains("id") ? f.toObject()["id"].toString() : f.toObject()["name"].toString()));
+        }
         return true;
     }
     if (pos.isEmpty()) { c.fail(ExitUsage, "new needs the file to make"); return false; }
@@ -1400,7 +1411,7 @@ bool cmdCopy(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         QVector<fs::Entry> l;
         QString why;
         if (!sr.v->list(Path(), &l, &why)) { c.fail(ExitFailed, why); return false; }
-        for (const fs::Entry &e : l) {
+        for (const fs::Entry &e : std::as_const(l)) {
             TransferItem t;
             if (!exportItem(c, sr, Path(), e, &t)) return false;
             items.append(t);
@@ -1410,7 +1421,7 @@ bool cmdCopy(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         for (int i = 1; i < pos.size(); ++i) {
             QVector<Path> nodes;
             if (!expandPaths(c, sr, pos[i], PathUse::Read, &nodes)) return false;
-            for (const Path &n : nodes) {
+            for (const Path &n : std::as_const(nodes)) {
                 if (!exportNode(c, sr, n, &items)) return false;
                 froms << sr.v->displayPath(n);
             }
@@ -1450,7 +1461,7 @@ bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
     if (!c.img->disc().usage(&map, &why)) { c.fail(ExitUnsupported, why); return false; }
     const bool asRuns = p.has("runs") || (!p.has("tracks") && map.cells.size() > MapRunsAbove);
     QJsonArray tracks, owners, runs;
-    for (const fs::UsageOwner &o : map.owners) owners.append(ownerJson(c, o));
+    for (const fs::UsageOwner &o : std::as_const(map.owners)) owners.append(ownerJson(c, o));
     QStringList lines;
     if (asRuns) {
         // runs: sectors next to each other (in the map's order: track by track) of one kind, one owner, one volume
@@ -1466,7 +1477,8 @@ bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
             const fs::Volume *v = c.img->disc().volume(w.mount);
             return !w.label.isEmpty() ? w.label : v ? v->displayPath(w.path) : w.path.toString();
         };
-        for (const fs::UsageRun &run : map.runs()) {
+        const auto usageRuns = map.runs();
+        for (const fs::UsageRun &run : usageRuns) {
             const int i = run.first, j = run.first + run.count;
             const fs::UsageCell &x = map.cells[i];
             const fs::Use u = run.use;
@@ -1490,8 +1502,9 @@ bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
         }
     }
     int labelWidth = 0;
-    for (const fs::UsageTrack &t : map.tracks) labelWidth = qMax(labelWidth, QString("%1/%2").arg(t.cyl).arg(t.head).size());
-    for (const fs::UsageTrack &t : asRuns ? QVector<fs::UsageTrack>() : map.tracks) {
+    for (const fs::UsageTrack &t : std::as_const(map.tracks)) labelWidth = qMax(labelWidth, QString("%1/%2").arg(t.cyl).arg(t.head).size());
+    const auto shownTracks = asRuns ? QVector<fs::UsageTrack>() : map.tracks;
+    for (const fs::UsageTrack &t : shownTracks) {
         QString letters;
         QJsonArray own, units, ids;
         bool uniform = true;
@@ -1538,10 +1551,10 @@ bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
     if (!c.g.json && !c.g.quiet) {
         if (asRuns) printf("(%d sectors, as runs: the first sector counts from 0, track by track)\n", int(map.cells.size()));
         else if (map.synthetic) printf("(the image has no tracks of its own: drawn as tracks of %d sectors)\n", int(map.tracks.value(0).ids.size()));
-        for (const QString &l : lines) printf("%s\n", qPrintable(l));
+        for (const QString &l : std::as_const(lines)) printf("%s\n", qPrintable(l));
         printf("\n%s\n\n%s\n", qPrintable(legend.join("  ")), qPrintable(sums.join("\n")));
         if (map.conflicts) printf("%d sector(s) claimed twice\n", map.conflicts);
-        for (const QString &n : map.notes) printf("note: %s\n", qPrintable(n));
+        for (const QString &n : std::as_const(map.notes)) printf("note: %s\n", qPrintable(n));
     }
     return true;
 }
@@ -1587,7 +1600,7 @@ bool cmdWipe(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
         c.fail(why.startsWith("nothing on the disc") ? ExitUnsupported : ExitFailed, why);
         return false;
     }
-    for (const QString &s : r.skipped) if (!s.endsWith("not chosen (--vol)")) c.warn("left alone: " + s);
+    for (const QString &s : std::as_const(r.skipped)) if (!s.endsWith("not chosen (--vol)")) c.warn("left alone: " + s);
     Result out;
     out["fill"] = QString("%1").arg(o.fill, 2, 16, QChar('0')).toUpper();
     out["sectors"] = r.sectors;
@@ -1803,7 +1816,7 @@ bool cmdScript(Ctx &c, const Parsed &, const QStringList &pos, Result *res, cons
     if (!parseScript(c, table, QString::fromUtf8(text), &lines)) return false;
     QJsonArray results;
     bool ok = true;
-    for (const ScriptLine &sl : lines) {
+    for (const ScriptLine &sl : std::as_const(lines)) {
         QJsonArray outerChanges = c.changes, outerWarnings = c.warnings;
         c.changes = QJsonArray();
         c.warnings = QJsonArray();
@@ -1831,8 +1844,8 @@ bool cmdScript(Ctx &c, const Parsed &, const QStringList &pos, Result *res, cons
             lr["error"] = e;
         }
         results.append(lr);
-        for (const QJsonValue &v : c.changes) outerChanges.append(v);
-        for (const QJsonValue &v : c.warnings) outerWarnings.append(v);
+        for (const QJsonValue &v : std::as_const(c.changes)) outerChanges.append(v);
+        for (const QJsonValue &v : std::as_const(c.warnings)) outerWarnings.append(v);
         c.changes = outerChanges;
         c.warnings = outerWarnings;
         (void)volWas;
@@ -2070,7 +2083,7 @@ int runCli(int argc, char **argv, const cli::AppInfo &app) {
         QStringList warnings;
         int code = ExitFailed;
         ok = app.backend->loadDiskdefs(c.g.diskdefs, &warnings, &why, &code);
-        for (const QString &w : warnings) c.warn(w);
+        for (const QString &w : std::as_const(warnings)) c.warn(w);
         if (!ok) c.fail(code, why);
     }
     if (ok && !isNew) {
@@ -2127,7 +2140,7 @@ int runCli(int argc, char **argv, const cli::AppInfo &app) {
     if (c.g.json) printf("%s", envelope(c, cmd, ok, saved, result, imageArg).constData());
     if (!ok) fprintf(stderr, "%s%s\n", qPrintable(toolPrefix(c)), qPrintable(c.err.message));
     if (!c.g.quiet || !ok)
-        for (const QJsonValue &w : c.warnings) if (!c.g.json) fprintf(stderr, "%swarning: %s\n", qPrintable(toolPrefix(c)), qPrintable(w.toString()));
+        for (const QJsonValue &w : std::as_const(c.warnings)) if (!c.g.json) fprintf(stderr, "%swarning: %s\n", qPrintable(toolPrefix(c)), qPrintable(w.toString()));
     fflush(stdout);
     return ok ? 0 : c.err.code;
 }

@@ -36,7 +36,8 @@ inline QString rootLabel(const QString &base, const QString &title) {
 // already upper case or has no letters (a bare "*") doesn't need.
 inline QString anyCase(const QString &patterns) {
     QStringList out;
-    for (const QString &p : patterns.split(' ', Qt::SkipEmptyParts)) {
+    const auto globs = patterns.split(' ', Qt::SkipEmptyParts);
+    for (const QString &p : globs) {
         out << p;
         if (p.toUpper() != p) out << p.toUpper();
     }

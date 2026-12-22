@@ -407,7 +407,7 @@ bool Disc::usage(UsageMap *out, QString *err) const {
             }
         // a stored view shorter than the layout: the sectors past its end can't be read
         const qint64 size = m_c->storedSize();
-        for (const UsageTrack &t : out->tracks)
+        for (const UsageTrack &t : std::as_const(out->tracks))
             for (int i = 0; i < t.ids.size(); ++i)
                 if (lay.trackOffset(t.cyl, t.head) + qint64(i + 1) * t.sizes[i] > size) out->cells[t.first + i].bad = true;
     }
@@ -426,7 +426,7 @@ bool Disc::usage(UsageMap *out, QString *err) const {
 
     Merger merge{out, QVector<int>(out->owners.size(), 0)};
     bool unplaced = false;
-    for (const Mark &m : marks) {
+    for (const Mark &m : std::as_const(marks)) {
         if (m.bySector) {
             const int t = trackIndex.value(trackKey(m.cyl, m.head), -1);
             if (t < 0 || m.idx < 0 || m.idx >= out->tracks[t].ids.size()) { unplaced = true; continue; }
@@ -506,7 +506,7 @@ bool Disc::wipe(const WipeOptions &o, WipeResult *result, QString *err, bool dry
             const UsageCell &c = map.cells[i];
             QByteArray w(d.size(), char(m_mounts[c.mount].vol->storedFill(o.fill)));
             if (c.keep >= 0)
-                for (const auto &k : map.keeps[c.keep])
+                for (const auto &k : map.keeps.at(c.keep))
                     for (int b = qMax(0, k.first); b < qMin(k.second, d.size()); ++b) w[b] = d[b];
             if (w == d) return true;
             for (int b = 0; b < d.size(); ++b) if (w[b] != d[b]) ++result->bytes;

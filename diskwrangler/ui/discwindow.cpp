@@ -49,7 +49,8 @@ bool DiscWindow::autoAnswer = false;
 QList<DiscWindow *> &DiscWindow::all() { static QList<DiscWindow *> w; return w; }
 
 DiscWindow *DiscWindow::byId(quint64 id) {
-    for (DiscWindow *w : all()) if (w->id() == id) return w;
+    const auto windows = all();
+    for (DiscWindow *w : windows) if (w->id() == id) return w;
     return nullptr;
 }
 
@@ -57,7 +58,7 @@ DiscWindow::DiscWindow(QWidget *parent) : QMainWindow(parent) { all().append(thi
 
 DiscWindow::~DiscWindow() {
     all().removeAll(this);
-    for (VolumePane *p : m_panes) p->disconnect(this);    // the panes outlive this part of the window: no updateUi from them now
+    for (VolumePane *p : std::as_const(m_panes)) p->disconnect(this);    // the panes outlive this part of the window: no updateUi from them now
     QApplication::clipboard()->disconnect(this);
 }
 
@@ -110,7 +111,7 @@ void DiscWindow::setupKit() {
     new MenuBarFloor(this, menuBar());
     m_groups = paneGroups();
     if (m_groups.isEmpty()) m_groups << QString();
-    for (const QString &g : m_groups) {
+    for (const QString &g : std::as_const(m_groups)) {
         VolumePane *p = createPane(g);
         p->setHost(this);
         p->setPaneLayout(paneLayout(g));
@@ -235,7 +236,8 @@ int DiscWindow::publishCopy(const QVector<TransferItem> &items, const DragSpec &
 
 QStringList DiscWindow::clipboardPaths(const QMimeData *m) {
     QStringList paths;
-    for (const QUrl &u : m->urls())
+    const auto urls = m->urls();
+    for (const QUrl &u : urls)
         if (u.isLocalFile()) paths << u.toLocalFile();
     if (paths.isEmpty() && m->hasFormat("x-special/gnome-copied-files")) {
         const QList<QByteArray> lines = m->data("x-special/gnome-copied-files").split('\n');
@@ -339,7 +341,7 @@ void DiscWindow::filesUnder(int mount, const fs::Path &dir, QVector<fs::Path> *o
     QVector<fs::Entry> entries;
     QString err;
     if (!v || !v->list(dir, &entries, &err)) return;
-    for (const fs::Entry &e : entries) {
+    for (const fs::Entry &e : std::as_const(entries)) {
         if (e.isDir()) filesUnder(mount, dir.child(e.name), out);
         else out->append(dir.child(e.name));
     }
@@ -352,15 +354,16 @@ QVector<PaneRow> DiscWindow::selectedRows() const {
 
 QVector<DiscWindow::Item> DiscWindow::selectedFiles() const {
     QVector<Item> v;
-    for (const PaneRow &r : selectedRows()) {
+    const auto rows = selectedRows();
+    for (const PaneRow &r : rows) {
         if (r.isDeleted()) continue;                     // not a file of the disc (Undelete acts on it)
         if (r.isFile()) { v << Item(r.mount, r.path); continue; }
         QVector<fs::Path> under;
         filesUnder(r.mount, r.path, &under);
-        for (const fs::Path &p : under) v << Item(r.mount, p);
+        for (const fs::Path &p : std::as_const(under)) v << Item(r.mount, p);
     }
     QVector<Item> unique;
-    for (const Item &i : v) if (!unique.contains(i)) unique << i;
+    for (const Item &i : std::as_const(v)) if (!unique.contains(i)) unique << i;
     return unique;
 }
 
@@ -838,7 +841,7 @@ void DiscWindow::editProperties() {
     for (const Item &i : items) if (!mounts.contains(i.mount)) mounts << i.mount;
     if (edit.eachOnItsOwn) {
         QStringList errors;
-        for (const PropertyChange &c : edit.changes) {
+        for (const PropertyChange &c : std::as_const(edit.changes)) {
             QString err;
             if (!applyProperties({c}, &err)) errors << propertiesItemError(c, err);
         }
@@ -923,7 +926,7 @@ bool DiscWindow::exportEntry(const fs::Volume *v, const fs::Path &path, const fs
     if (depth > 64) { *err = "directory nesting too deep"; return false; }
     QVector<fs::Entry> kids;
     if (!v->list(path, &kids, err)) return false;
-    for (const fs::Entry &k : kids) {
+    for (const fs::Entry &k : std::as_const(kids)) {
         TransferItem x;
         if (!exportEntry(v, path.child(k.name), k, &x, err, depth + 1)) return false;
         t->kids.append(x);

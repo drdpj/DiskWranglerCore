@@ -134,7 +134,8 @@ private:
     // The formats this drag is served in: what it offers, and text/x-moz-url beside text/uri-list (Qt lists both).
     QList<QByteArray> offered() const {
         QList<QByteArray> f;
-        for (const QString &s : data->formats()) f << s.toUtf8();
+        const auto formats = data->formats();
+        for (const QString &s : formats) f << s.toUtf8();
         if (f.contains("text/uri-list")) f << "text/x-moz-url";
         return f;
     }
@@ -148,7 +149,8 @@ private:
         bool ok = true;
         if (target == "TARGETS") {
             QVector<uint32_t> atoms{m_targets};
-            for (const QByteArray &f : offered()) if (const uint32_t a = atom(f)) atoms << a;
+            const auto formats = offered();
+            for (const QByteArray &f : formats) if (const uint32_t a = atom(f)) atoms << a;
             bytes = QByteArray(reinterpret_cast<const char *>(atoms.constData()), int(atoms.size() * sizeof(uint32_t)));
             type = AtomAtom;
             format = 32;

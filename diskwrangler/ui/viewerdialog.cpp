@@ -56,14 +56,16 @@ ViewerDialog::ViewerDialog(const ViewerRegistry &registry, const QString &title,
     auto *top = new QHBoxLayout;
     top->addWidget(new QLabel("View as:"));
     top->addWidget(m_mode);
-    for (const auto &v : m_reg.viewers())               // each view's own check boxes, enabled while it is selected
-        for (const ViewOption &o : v->options(data)) {
+    for (const auto &v : m_reg.viewers()) {             // each view's own check boxes, enabled while it is selected
+        const auto options = v->options(data);
+        for (const ViewOption &o : options) {
             auto *box = new QCheckBox(o.label);
             if (!o.tip.isEmpty()) box->setToolTip(o.tip);
             box->setChecked(o.checked);
             top->addWidget(box);
             m_opts.append({v->id(), o.id, box});
         }
+    }
     top->addWidget(m_wrap);
     top->addStretch();
     top->addWidget(copy);
@@ -78,7 +80,7 @@ ViewerDialog::ViewerDialog(const ViewerRegistry &registry, const QString &title,
         for (int i = 0; i < m_reg.viewers().size(); ++i)
             if (m_reg.viewers()[i] == best) m_mode->setCurrentIndex(i);
     connect(m_mode, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &ViewerDialog::render);
-    for (const Opt &o : m_opts) connect(o.box, &QCheckBox::toggled, this, &ViewerDialog::render);
+    for (const Opt &o : std::as_const(m_opts)) connect(o.box, &QCheckBox::toggled, this, &ViewerDialog::render);
     connect(m_wrap, &QCheckBox::toggled, this, [this](bool on) {
         m_edit->setLineWrapMode(on ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
     });
@@ -101,7 +103,7 @@ void ViewerDialog::render() {
     if (i < 0 || i >= m_reg.viewers().size()) return;
     const std::shared_ptr<FileViewer> v = m_reg.viewers()[i];
     QVariantMap opts = m_ctx;
-    for (const Opt &o : m_opts) {
+    for (const Opt &o : std::as_const(m_opts)) {
         o.box->setEnabled(o.viewer == v->id());
         if (o.viewer == v->id()) opts[o.id] = o.box->isChecked();
     }

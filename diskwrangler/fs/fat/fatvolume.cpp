@@ -101,7 +101,7 @@ bool FsVolume::dirCluster(const fs::Path &dir, quint32 *cluster, QString *err) c
         QVector<DEntry> l;
         if (!m_v->listDir(c, &l, err)) return false;
         bool found = false;
-        for (const DEntry &e : l)
+        for (const DEntry &e : std::as_const(l))
             if (e.isDir() && e.name != "." && e.name != ".." && e.name.compare(part, Qt::CaseInsensitive) == 0) {
                 c = e.cluster;
                 found = true;
@@ -118,7 +118,7 @@ bool FsVolume::find(const fs::Path &node, quint32 *dir, DEntry *out, QString *er
     if (!dirCluster(node.parent(), dir, err)) return false;
     QVector<DEntry> l;
     if (!m_v->listDir(*dir, &l, err)) return false;
-    for (const DEntry &e : l)
+    for (const DEntry &e : std::as_const(l))
         if (e.name != "." && e.name != ".." && e.name.compare(node.name(), Qt::CaseInsensitive) == 0) { *out = e; return true; }
     *err = "not found: " + node.toString();
     return false;
@@ -129,7 +129,7 @@ bool FsVolume::list(const fs::Path &dir, QVector<fs::Entry> *out, QString *err) 
     QVector<DEntry> l;
     if (!dirCluster(dir, &c, err) || !m_v->listDir(c, &l, err)) return false;
     out->clear();
-    for (const DEntry &d : l) {
+    for (const DEntry &d : std::as_const(l)) {
         if (d.name == "." || d.name == "..") continue;
         fs::Entry e;
         e.name = d.name;

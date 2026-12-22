@@ -169,7 +169,8 @@ bool readJson(const QByteArray &json, QVector<TransferItem> *out, QString *err) 
     std::vector<Node> nodes;
     std::vector<int> roots;
     std::map<QString, int> byPath;
-    for (const QJsonValue &v : o["items"].toArray()) {
+    const auto list = o["items"].toArray();
+    for (const QJsonValue &v : list) {
         QJsonObject it = v.toObject();
         QString path = it["path"].toString();
         QStringList parts = path.split('/');
@@ -237,7 +238,8 @@ int cleanStale(const QString &prefix, qint64 maxAgeSecs) {
     int n = 0;
     QFileInfo pre(prefix);
     QDir tmp(pre.absolutePath());
-    for (const QFileInfo &fi : tmp.entryInfoList({pre.fileName() + "*"}, QDir::Dirs | QDir::NoDotAndDotDot)) {
+    const auto dirs = tmp.entryInfoList({pre.fileName() + "*"}, QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QFileInfo &fi : dirs) {
         if (fi.lastModified().secsTo(QDateTime::currentDateTime()) < maxAgeSecs) continue;
         if (QDir(fi.absoluteFilePath()).removeRecursively()) ++n;
     }
