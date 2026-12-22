@@ -204,10 +204,11 @@ static int runConsole(int argc, char **argv) {
 
 struct Run { int exit = -1; QByteArray out, err; QJsonObject json; };
 
-static QString g_self;
-static QString g_cwd;
+// (only main() sets these, before anything reads them)
+static QString g_self;                  // clazy:exclude=non-pod-global-static
+static QString g_cwd;                   // clazy:exclude=non-pod-global-static
 
-static QStringList g_prefix;
+static QStringList g_prefix;            // clazy:exclude=non-pod-global-static
                                         // a command that runs the program as someone else (see "read-only messages")
 
 static Run dwcli(const QStringList &args, const QByteArray &in = QByteArray(), bool epoch = true) {

@@ -77,8 +77,8 @@ QVector<fs::Candidate> Probe::probe(const fs::ProbeContext &ctx) const {
     }
     auto describe = [&](const QString &what) {
         QString d = QString("%1 %2 %3-track (%4 per side)%5")
-                        .arg(what, dsd ? "double-sided" : "single-sided").arg(sec / 10).arg(sizeText(quint64(sec) * 256))
-                        .arg(watford ? QString(", Watford 62-file catalogue") : QString());
+                        .arg(what, dsd ? "double-sided" : "single-sided").arg(sec / 10)
+                        .arg(sizeText(quint64(sec) * 256), watford ? QString(", Watford 62-file catalogue") : QString());
         if (f.sides.doubleSided() && f.sides.sequential) d += ", sequential sides";
         return d;
     };

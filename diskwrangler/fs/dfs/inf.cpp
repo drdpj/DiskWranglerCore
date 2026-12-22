@@ -38,6 +38,7 @@ QString infPathFor(const QString &hostPath) {
 }
 
 bool parseInfLine(const QString &text, Inf *out) {
+    static const QRegularExpression spaces("\\s+");
     const QString line = text.trimmed();
     QString name, rest;
     if (line.startsWith('"')) {
@@ -46,11 +47,11 @@ bool parseInfLine(const QString &text, Inf *out) {
         name = line.mid(1, q - 1);
         rest = line.mid(q + 1).trimmed();
     } else {
-        int sp = line.indexOf(QRegularExpression("\\s"));
+        int sp = line.indexOf(spaces);
         name = sp < 0 ? line : line.left(sp);
         rest = sp < 0 ? QString() : line.mid(sp + 1).trimmed();
     }
-    QStringList t = rest.split(QRegularExpression("\\s+"));
+    QStringList t = rest.split(spaces);
     t.removeAll(QString());
     Inf d;
     QStringList parts = name.split('.');

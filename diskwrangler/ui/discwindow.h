@@ -298,7 +298,7 @@ public slots:
     // restored says why. Under autoAnswer: no dialog, a lost character given as 'X', the user number offered.
     virtual void undeleteSelected();
     // The same for a deleted file the map's Undelete button names (an owner of its map), or for d.
-    void undeleteDeleted(int mount, const fs::Deleted &d);
+    void undeleteDeleted(int mount, const dw::fs::Deleted &d);
 
     // New window: createWindow().
     virtual void newWindow() { createWindow(); }

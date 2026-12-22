@@ -151,8 +151,8 @@ static QStringList dump(const TapeFile &t) {
         const Piece &p = ps[i];
         QString s = QString("piece %1 %2 %3-%4").arg(i).arg(typeName(p.type)).arg(p.first).arg(p.last);
         if (p.type == Piece::Data)
-            s += QString(" bytes %1 %2 %3%4").arg(p.bytes.size()).arg(QString(hex(p.bytes))).arg(codingFields(p.coding))
-                     .arg(p.problem.isEmpty() ? "" : " problem");
+            s += QString(" bytes %1 %2 %3%4").arg(p.bytes.size())
+                     .arg(QString(hex(p.bytes)), codingFields(p.coding), QString(p.problem.isEmpty() ? "" : " problem"));
         if (p.type == Piece::Tone || p.type == Piece::Gap) s += QString(" seconds %1").arg(p.seconds, 0, 'f', 6);
         if (p.stop) s += " stop";
         l << s;

@@ -151,7 +151,7 @@ bool wildcardMatch(const QString &pattern, const QString &name, Qt::CaseSensitiv
     }
     re += "$";
     QRegularExpression rx(re, cs == Qt::CaseInsensitive ? QRegularExpression::CaseInsensitiveOption : QRegularExpression::NoPatternOption);
-    return rx.match(name).hasMatch();
+    return rx.match(name).hasMatch();       // clazy:exclude=use-static-qregularexpression (a new pattern each time)
 }
 
 } // namespace cli

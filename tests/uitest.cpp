@@ -282,7 +282,7 @@ public:
             }
             names.sort();
             seen << b->windowTitle() + "|" + b->text() + "|" + b->informativeText() + "|" + names.join(",");
-            const QString a = answers.takeFirst();
+            answers.removeFirst();
             if (pick) pick->click(); else b->reject();
         });
         t->start(20);

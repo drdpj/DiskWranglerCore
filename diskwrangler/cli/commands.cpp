@@ -1369,7 +1369,7 @@ bool cmdConvert(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         return true;
     }
     const QString out = pos[0];
-    if (QFileInfo(out).exists() && QFileInfo(out).canonicalFilePath() == QFileInfo(c.imagePath).canonicalFilePath()) { c.fail(ExitUsage, "OUT is the image itself"); return false; }
+    if (QFileInfo::exists(out) && QFileInfo(out).canonicalFilePath() == QFileInfo(c.imagePath).canonicalFilePath()) { c.fail(ExitUsage, "OUT is the image itself"); return false; }
     if (QFileInfo::exists(out) && !p.has("replace")) { c.fail(ExitConflict, QString("%1 exists: use --replace").arg(out), out); return false; }
     const QString target = c.g.dryRun ? tempBeside(out, "dwconv") : out;
     Result r;
@@ -1389,7 +1389,7 @@ bool cmdCopy(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     VolRef dest;
     if (!resolveVol(c, c.img.get(), p.value("to-vol"), true, &dest)) return false;
     const QString srcPath = pos[0];
-    const bool same = QFileInfo(srcPath).exists() && QFileInfo(c.imagePath).exists() &&
+    const bool same = QFileInfo::exists(srcPath) && QFileInfo::exists(c.imagePath) &&
                       QFileInfo(srcPath).canonicalFilePath() == QFileInfo(c.imagePath).canonicalFilePath();
     OpenedImage *src = c.img.get();
     if (!same) {
@@ -1470,8 +1470,8 @@ bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
         for (int m = 0; m < map.units.size(); ++m) volWidth = qMax(volWidth, c.img->volName(m).size());
         int kindWidth = 0;
         for (int u = 0; u <= int(fs::Use::Unreadable); ++u) kindWidth = qMax(kindWidth, fs::useName(fs::Use(u)).size());
-        lines << QString("%1  %2  %3%4").arg("sectors", 17).arg("count", 9).arg(vols ? QString("vol").leftJustified(volWidth) + "  " : QString())
-                     .arg("what");
+        lines << QString("%1  %2  %3%4").arg("sectors", 17).arg("count", 9)
+                     .arg(vols ? QString("vol").leftJustified(volWidth) + "  " : QString(), QString("what"));
         auto ownerText = [&](int o) {
             const fs::UsageOwner &w = map.owners[o];
             const fs::Volume *v = c.img->disc().volume(w.mount);
@@ -1493,7 +1493,7 @@ bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
             QString what = fs::useName(u).leftJustified(kindWidth);
             if (x.unit >= 0 && x.mount >= 0) {
                 const qint64 last = run.lastUnit;
-                what += QString("  %1 %2").arg(map.units.value(x.mount)).arg(last != x.unit ? QString("%1-%2").arg(x.unit).arg(last) : QString::number(x.unit));
+                what += QString("  %1 %2").arg(map.units.value(x.mount), last != x.unit ? QString("%1-%2").arg(x.unit).arg(last) : QString::number(x.unit));
             }
             if (x.owner >= 0) what += "  " + ownerText(x.owner);
             const QString vol = vols ? (x.mount >= 0 ? c.img->volName(x.mount) : QString("-")).leftJustified(volWidth) + "  " : QString();

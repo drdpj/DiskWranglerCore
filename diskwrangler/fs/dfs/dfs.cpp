@@ -591,8 +591,8 @@ Report Disc::check() {
     for (int i = 1; i < ex.size(); ++i)
         if (ex[i].s < ex[i - 1].e) r.errors << QString("%1 overlaps %2").arg(ex[i].n, ex[i - 1].n);
     r.info << QString("%1 drive %2%3%4: %5 files, %6 of %7 sectors free")
-                  .arg(m_lay.atom ? "Atom DOS" : "DFS").arg(m_side * 2).arg(m_title.isEmpty() ? QString() : " '" + m_title + "'")
-                  .arg(m_watford ? QString(" (Watford 62-file catalogue)") : QString())
+                  .arg(m_lay.atom ? "Atom DOS" : "DFS").arg(m_side * 2).arg(m_title.isEmpty() ? QString() : " '" + m_title + "'",
+                       m_watford ? QString(" (Watford 62-file catalogue)") : QString())
                   .arg(m_files.size()).arg(freeSectors()).arg(m_sectors);
     return r;
 }

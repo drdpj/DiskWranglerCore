@@ -19,9 +19,12 @@
 
 namespace dw {
 
-static QDateTime g_override;
+static QDateTime &overrideTime() {
+    static QDateTime t;
+    return t;
+}
 
-QDateTime now() { return g_override.isValid() ? g_override : QDateTime::currentDateTime(); }
-void setNow(const QDateTime &t) { g_override = t; }
+QDateTime now() { return overrideTime().isValid() ? overrideTime() : QDateTime::currentDateTime(); }
+void setNow(const QDateTime &t) { overrideTime() = t; }
 
 } // namespace dw

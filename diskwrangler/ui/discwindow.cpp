@@ -226,7 +226,7 @@ int DiscWindow::publishCopy(const QVector<TransferItem> &items, const DragSpec &
     static bool once = false;                  // the copied files live in a folder removed at exit: don't leave
     if (!once) {                               // a clipboard behind that names them
         once = true;
-        QObject::connect(qApp, &QCoreApplication::aboutToQuit, [] {
+        QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] {
             const QMimeData *c = QApplication::clipboard()->mimeData();
             if (c && c->hasFormat(DW_MIME_CLIP) && QApplication::clipboard()->ownsClipboard()) QApplication::clipboard()->clear();
         });
