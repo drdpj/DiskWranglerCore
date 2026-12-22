@@ -34,11 +34,13 @@
 #include <QTabWidget>
 #include <QTimer>
 #include <QUrl>
+#include <algorithm>
 
 #include <diskwrangler/app/appsettings.h>
 #include <diskwrangler/app/handoff.h>
 #include <diskwrangler/ui/discmap.h>
 #include <diskwrangler/ui/handoffdialog.h>
+#include <diskwrangler/xfer/hostname.h>
 #include <diskwrangler/xfer/mime.h>
 
 namespace dw {
@@ -424,6 +426,10 @@ void DiscWindow::updateUi() {
         if (QAction *x = action(Act::ShowDeleted)) x->setEnabled(have);
         if (QAction *x = action(Act::Undelete))
             x->setEnabled(have && m_showDeleted && rows.size() == 1 && rows.first().isDeleted() && writable(rows.first().mount));
+        // Extract: a deleted file only when it is chosen by itself
+        const bool onlyDeleted = !rows.isEmpty() && std::all_of(rows.begin(), rows.end(),
+                                                                [](const PaneRow &r) { return r.isDeleted(); });
+        if (QAction *x = action(Act::Extract)) if (onlyDeleted) x->setEnabled(rows.size() == 1);
     }
     setWindowTitle(title());
     presentStatus(statusVariants());
@@ -624,6 +630,81 @@ void DiscWindow::undeleteSelected() {
     const QVector<fs::Deleted> l = deletedOf(rows.first().mount);
     if (rows.first().deleted >= l.size()) return;
     undeleteDeleted(rows.first().mount, l[rows.first().deleted]);
+}
+
+// A name to undelete d under for a moment, the n'th to try: any will do that no file of the disc has.
+static QString passingName(const fs::Deleted &d, int n) {
+    QString name = d.name;
+    name.replace('?', 'X');
+    if (n > 0 && !name.isEmpty()) name[0] = QChar('A' + n - 1);
+    return name;
+}
+
+bool DiscWindow::exportDeleted(int mount, const fs::Deleted &d, TransferItem *out, QString *err) {
+    app::Document *doc = document();
+    fs::Volume *v = doc && doc->isOpen() ? doc->disc().volume(mount) : nullptr;
+    if (!v) { *err = "no disc"; return false; }
+    if (!d.restorable) { *err = d.why; return false; }
+    fs::AttrValues attrs;
+    if (d.askUser) attrs["user"] = d.user;
+    QVector<TransferItem> read;
+    for (int n = 0; n <= 26; ++n) {
+        bool ok = false;
+        QString why;
+        // never kept: the transaction is made to fail, which puts the disc back as it was
+        doc->disc().transact([&](QString *e) {
+            fs::Path at;
+            ok = v->undelete(d, passingName(d, n), attrs, e, &at) && exportItems({Item(mount, at)}, &read, e);
+            if (ok) e->clear();
+            return false;
+        }, &why);
+        if (ok && why.isEmpty()) {
+            *out = read.first();
+            out->name = d.name;
+            out->hostName.clear();
+            out->listed.clear();
+            return true;
+        }
+        if (n == 0 || ok) *err = why;
+        if (ok) return false;                            // read, but the disc couldn't be read again afterwards
+    }
+    return false;
+}
+
+// The host name policy gives one item extracted by itself.
+static QString hostNameOf(const TransferItem &t, const xfer::HostPolicy &policy, const QString &dir) {
+    QVector<QString> planned;
+    return policy.planNames({t}, dir, &planned) && planned.size() == 1 ? planned.first() : policy.hostName(t);
+}
+
+bool DiscWindow::extractOneDeleted(bool dates) {
+    const QVector<PaneRow> rows = selectedRows();
+    if (rows.size() != 1 || !rows.first().isDeleted()) return false;
+    const int mount = rows.first().mount;
+    const fs::Deleted d = deletedOf(mount).value(rows.first().deleted);
+    TransferItem item;
+    QString err;
+    if (!exportDeleted(mount, d, &item, &err)) {
+        message("Extract", QString("%1 can't be extracted: %2").arg(d.name, err));
+        return true;
+    }
+    if (!dates) item.when = QDateTime();
+    const QString dir = QFileDialog::getExistingDirectory(this, "Extract to folder",
+                                                          AppSettings().value("extractDir").toString());
+    if (dir.isEmpty()) return true;
+    AppSettings().setValue("extractDir", dir);
+    const std::shared_ptr<xfer::HostPolicy> policy = hostPolicy({item});
+    const QString host = hostNameOf(item, *policy, dir);
+    if (hostNameTaken(dir + "/" + host) && !autoAnswer &&
+        QMessageBox::question(this, "Extract", host + " already exists in that folder. Overwrite it?") !=
+            QMessageBox::Yes)
+        return true;
+    QStringList errors;
+    QJsonArray json;
+    xfer::writeHost({item}, dir, *policy, nullptr, &json, &errors);
+    if (!errors.isEmpty()) message("Extract", errors.join("\n"));
+    else showMessage(QString("Extracted the deleted file %1 to %2").arg(d.name, dir));
+    return true;
 }
 
 void DiscWindow::undeleteFromMap(int owner) {
@@ -943,6 +1024,7 @@ QString DiscWindow::extractedMessage(int files, const QString &dir) const {
 }
 
 void DiscWindow::extractSelected() {
+    if (extractOneDeleted()) return;
     const QVector<Item> items = selectedFiles();
     if (items.isEmpty()) return;
     QString dir = QFileDialog::getExistingDirectory(this, "Extract to folder", AppSettings().value("extractDir").toString());

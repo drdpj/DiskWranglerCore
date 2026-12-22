@@ -12,6 +12,7 @@
 #include <QClipboard>
 #include <QDir>
 #include <QDropEvent>
+#include <QFileDialog>
 #include <QMimeData>
 #include <QUrl>
 #include <QComboBox>
@@ -1249,6 +1250,7 @@ protected:
         case Act::ClearUnused: return {"&Clear unused space...", {}, QString(), QString()};
         case Act::ShowDeleted: return {"Show &deleted files", {}, QString(), QString()};
         case Act::Undelete: return {"&Undelete...", {}, QString(), QString()};
+        case Act::Extract: return {"E&xtract to folder...", {}, QString(), QString()};
         default: return {};
         }
     }
@@ -1426,6 +1428,68 @@ static void discMapTests() {
     CHECKQ(g.stripWidth() < perRow && g.rows() == (20000 + g.stripWidth() - 1) / g.stripWidth(), "narrower: shorter rows, more of them");
 }
 
+// Answers the next folder question with dir.
+static void chooseFolder(const QString &dir) {
+    QTimer::singleShot(50, qApp, [dir] {
+        auto *f = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!f) return;
+        f->findChild<QLineEdit *>("fileNameEdit")->setText(dir);
+        QMetaObject::invokeMethod(f, "accept");
+    });
+}
+
+// Extract on a deleted file (deliberate change 25, core v1.14.0). rows: ?ONE.TXT, whose bytes are gone, and
+// ?OST.TXT, whose space is used again.
+static void extractDeletedTests(MapWindow *w, const QVector<QTreeWidgetItem *> &rows, const QByteArray &gone) {
+    using namespace dw;
+    QAction *extract = w->action(ui::DiscWindow::Act::Extract);
+    QTreeWidget *pane = rows[0]->treeWidget();
+    const device::Container::Snapshot snap = w->document()->disc().container()->snapshot();
+    QTemporaryDir td;
+    CHECK(extract->isEnabled(), "one deleted file chosen: Extract enabled");
+    chooseFolder(td.path());
+    extract->trigger();
+    QFile f(td.path() + "/_ONE.TXT");
+    const QStringList written = QDir(td.path()).entryList(QDir::Files);
+    CHECKQ(written == QStringList("_ONE.TXT") && f.open(QIODevice::ReadOnly) && f.readAll() == gone,
+           "Extract: that file and no other, its bytes: " + written.join(","));
+    CHECKQ(w->shown.last() == "Extracted the deleted file ?ONE.TXT to " + td.path(), "said: " + w->shown.last());
+    CHECK(w->document()->disc().container()->snapshot() == snap && w->deletedOf(0).size() == 2, "the disc as it was");
+    BoxAnswerer box;
+    box.answers << "No";
+    f.close();
+    CHECK(f.open(QIODevice::WriteOnly) && f.write("mine") == 4, "a file of that name there");
+    f.close();
+    chooseFolder(td.path());
+    extract->trigger();
+    CHECKQ(box.seen.value(0).contains("_ONE.TXT already exists in that folder. Overwrite it?") && f.size() == 4,
+           "asked before it is overwritten; No leaves it: " + box.seen.value(0));
+    // a file of the disc has the name it would be given while it is read
+    QString err;
+    fs::Volume *v = w->document()->disc().volume(0);
+    CHECK(w->document()->disc().transact([&](QString *e) {
+              return v->rename(fs::Path({"KEEP.TXT"}), fs::Path({"XONE.TXT"}), e);
+          }, &err), "KEEP.TXT renamed XONE.TXT");
+    TransferItem t;
+    const QVector<fs::Deleted> now = v->deleted();
+    int one = -1;
+    for (int i = 0; i < now.size(); ++i) if (now[i].name == "?ONE.TXT" && now[i].size == gone.size()) one = i;
+    CHECKQ(one >= 0 && w->exportDeleted(0, now.value(one), &t, &err) && t.data == gone && t.name == "?ONE.TXT",
+           "read all the same: " + err);
+    w->document()->disc().container()->restore(snap);
+    CHECK(v->reload(&err), "the disc put back");
+    // the other can't be read; two at once: greyed
+    pane->clearSelection();
+    pane->setCurrentItem(rows[1]);
+    rows[1]->setSelected(true);
+    extract->trigger();
+    CHECKQ(w->shown.last().startsWith("Extract: ?OST.TXT can't be extracted: ") &&
+               w->shown.last().contains("TAKER.BIN"), "one whose space is used: why: " + w->shown.last());
+    rows[0]->setSelected(true);
+    w->updateUi();
+    CHECK(pane->selectedItems().size() < 2 || !extract->isEnabled(), "two deleted files chosen: Extract greyed");
+}
+
 // Undelete (core v1.8.0): View > Show deleted files, Undelete, the map's Undelete button, the dialog; and the outline of
 // the sector shown on the map.
 static void undeleteTests() {
@@ -1476,6 +1540,10 @@ static void undeleteTests() {
         rows[0]->setSelected(true);
         pane->setCurrentItem(rows[0]);
         CHECKQ(w.selectedFiles().isEmpty() && und->isEnabled(), "a deleted row selected: no file selected (Delete, Extract leave it), Undelete enabled");
+        extractDeletedTests(&w, rows, gone);
+        pane->clearSelection();
+        rows[0]->setSelected(true);
+        pane->setCurrentItem(rows[0]);
         // the dialog
         const QVector<fs::Deleted> l = w.deletedOf(0);
         CHECKQ(l.size() == 2, "deletedOf: 2");

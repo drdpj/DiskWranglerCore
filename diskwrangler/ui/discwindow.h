@@ -215,6 +215,10 @@ public:
     // restored selected. *where: its path now. Writable, else "read-only: <reason>". false: nothing was changed (err).
     bool undeleteFile(int mount, const fs::Deleted &d, const QString &name, const fs::AttrValues &attrs, QString *err,
                       fs::Path *where = nullptr);
+    // A deleted file as Extract writes it (core v1.14.0): undeleted in memory, read and put back, so the disc isn't
+    // changed. Its name is as the deleted entry has it ("?ORD.COM"). false: it can't be read (err), as when its
+    // sectors are used again or the image is read-only.
+    bool exportDeleted(int mount, const fs::Deleted &d, TransferItem *out, QString *err);
 
     // ----- importing (importsession.h): Add files, drops, Paste and drops from another window all end here
     // Imports items into dir of mount through an ImportSession with the program's importHooks(mount) (the conflict
@@ -299,6 +303,10 @@ public slots:
     virtual void undeleteSelected();
     // The same for a deleted file the map's Undelete button names (an owner of its map), or for d.
     void undeleteDeleted(int mount, const dw::fs::Deleted &d);
+    // Extract with one deleted file selected and nothing else (core v1.14.0): the folder asked for, that file written
+    // there. false: something else is selected, and nothing was done. extractSelected calls it first, and so does a
+    // program's own. dates: the file gets the date the disc has for it.
+    bool extractOneDeleted(bool dates = true);
 
     // New window: createWindow().
     virtual void newWindow() { createWindow(); }
