@@ -39,9 +39,9 @@ static TransferItem file(const QString &name, const QByteArray &data, const QStr
 
 // A policy like CP/M's in miniature: user folders, planned names (lower case wins), trimmed content, error labels.
 struct FolderPolicy : HostPolicy {
-    QString topFolder(const TransferItem &it) const override { return QString("user%1").arg(it.attrs["cpm"]["user"].toInt()); }
+    QString topFolder(const TransferItem &it) const override { return QString("user%1").arg(it.attrs.value("cpm").value("user").toInt()); }
     QByteArray content(const TransferItem &it) const override { return it.data.left(it.data.indexOf('\x1A') < 0 ? it.data.size() : it.data.indexOf('\x1A')); }
-    QString errorLabel(const TransferItem &it) const override { return QString("%1:%2").arg(it.attrs["cpm"]["user"].toInt()).arg(it.name); }
+    QString errorLabel(const TransferItem &it) const override { return QString("%1:%2").arg(it.attrs.value("cpm").value("user").toInt()).arg(it.name); }
     bool planNames(const QVector<TransferItem> &items, const QString &, QVector<QString> *names) const override {
         for (const TransferItem &i : items) names->append(i.name.toLower());
         return true;
@@ -118,9 +118,9 @@ int main(int argc, char **argv) {
         CHECK(j.size() == 6, "one JSON item per file and folder");
         QByteArray doc = makeJson(j, out, "test.img", "adfs", "Test");
         QJsonObject o = QJsonDocument::fromJson(doc).object();
-        CHECK(o["format"] == "retro-files" && o["version"] == 1 && o["generator"] == "Test" && o["source"].toObject()["filesystem"] == "adfs" && o["source"].toObject()["image"] == "test.img", "document header");
-        CHECK(o["items"].toArray()[0].toObject()["attributes"].toObject()["acorn"].toObject()["access"] == "LR", "attributes by family");
-        CHECK(!o["items"].toArray()[3].toObject().contains("attributes"), "an item without attributes has none listed");
+        CHECK(o["format"] == "retro-files" && o["version"] == 1 && o["generator"] == "Test" && o["source"].toObject().value("filesystem") == "adfs" && o["source"].toObject().value("image") == "test.img", "document header");
+        CHECK(o["items"].toArray().at(0).toObject().value("attributes").toObject().value("acorn").toObject().value("access") == "LR", "attributes by family");
+        CHECK(!o["items"].toArray().at(3).toObject().contains("attributes"), "an item without attributes has none listed");
         QVector<TransferItem> back; QString err;
         CHECK(readJson(doc, &back, &err), qPrintable("reads it back: " + err));
         CHECK(back.size() == 4 && back[0].name == "Elite" && back[0].data == items[0].data && back[0].sourceFs == "adfs" && back[0].when == items[0].when, "top-level items, data, date, filesystem");
@@ -137,7 +137,7 @@ int main(int argc, char **argv) {
         writeHost(items, tmp.path() + "/folders", FolderPolicy(), &top, &j, &errors);
         CHECK(errors.isEmpty() && top == QStringList({"user0", "user3"}), qPrintable("top folders only: " + top.join(",")));
         CHECK(slurp(tmp.path() + "/folders/user0/readme.txt") == "text" && slurp(tmp.path() + "/folders/user3/prog.com") == "bin", "planned names, content transform");
-        CHECK(j.size() == 5 && j[0].toObject()["type"] == "directory" && j[1].toObject()["path"] == "user0/readme.txt" && j[1].toObject()["size"] == 4, "folder items, then files in them with their written size");
+        CHECK(j.size() == 5 && j[0].toObject().value("type") == "directory" && j[1].toObject().value("path") == "user0/readme.txt" && j[1].toObject().value("size") == 4, "folder items, then files in them with their written size");
         QVector<TransferItem> items2 = {file("A.COM", "x", "cpm", u0)};
         spit(tmp.path() + "/blocked2/user0", "a file where the folder should go");
         top.clear(); errors.clear(); j = QJsonArray();
@@ -154,7 +154,7 @@ int main(int argc, char **argv) {
         writeHost(side, tmp.path() + "/side", SidecarPolicy(), &top, &j, &errors);
         CHECK(errors.isEmpty(), "no errors with sidecars");
         CHECK(top == QStringList({"BOOT", "BOOT.inf", "AUTOEXEC.BAT", "AUTOEXEC.BAT.inf", "autoexec_2.bat", "autoexec_2.bat.inf", "Sub"}), qPrintable("sidecars are listed and kept unique: " + top.join(",")));
-        CHECK(j[0].toObject()["name"] == "$.BOOT" && slurp(tmp.path() + "/side/Sub/in.txt") == "z" && QFileInfo::exists(tmp.path() + "/side/Sub/in.txt.inf"), "listed names; a sidecar inside a folder");
+        CHECK(j[0].toObject().value("name") == "$.BOOT" && slurp(tmp.path() + "/side/Sub/in.txt") == "z" && QFileInfo::exists(tmp.path() + "/side/Sub/in.txt.inf"), "listed names; a sidecar inside a folder");
     }
 
     printf("== refusing unsafe or damaged lists\n");

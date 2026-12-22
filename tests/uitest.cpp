@@ -86,7 +86,7 @@ struct AllViewer : FileViewer {
     ViewResult render(const QByteArray &d, const QVariantMap &) const override { return {QString("%1 bytes seen").arg(d.size()), "whole"}; }
 };
 
-static QLabel *info(QWidget *w) { return w->findChildren<QLabel *>().last(); }      // the line under the text is the last label
+static QLabel *info(QWidget *w) { return w->findChildren<QLabel *>().constLast(); }      // the line under the text is the last label
 
 static QCheckBox *box(QWidget *w, const QString &label) {
     const auto boxes = w->findChildren<QCheckBox *>();
@@ -638,8 +638,8 @@ static void kitTests() {
               "the files hold the bytes read from each volume");
         bool locked = false;
         for (const QJsonValue &x : j)
-            if (x.toObject()["name"].toString() == "one.bin")
-                locked = x.toObject()["attributes"].toObject()["mem"].toObject()["locked"].toBool();
+            if (x.toObject().value("name").toString() == "one.bin")
+                locked = x.toObject().value("attributes").toObject().value("mem").toObject().value("locked").toBool();
         const QByteArray doc2 = dw::xfer::makeJson(j, td.path(), "two.img", "mem", "Kit Test");
         QVector<dw::TransferItem> back;
         CHECK(j.size() == 2 && locked && dw::xfer::readJson(doc2, &back, &err) && back.size() == 2,
@@ -1326,12 +1326,12 @@ static void discMapTests() {
     pane->clearSelection();
     CHECKQ(m->grid()->highlight().isEmpty(), "and nothing when nothing is selected");
     emit m->grid()->ownerClicked(keepOwner);
-    CHECKQ(w.selectedFiles().size() == 1 && w.selectedFiles()[0].path == fs::Path({"KEEP.TXT"}), "a click on its cell selects KEEP.TXT in the window");
+    CHECKQ(w.selectedFiles().size() == 1 && w.selectedFiles().at(0).path == fs::Path({"KEEP.TXT"}), "a click on its cell selects KEEP.TXT in the window");
 
     // clearing
     const device::Container::Snapshot staged = doc.disc().container()->snapshot();
     ui::WipeDialog dlg(&w, &doc.disc(), [&](int mt, QString *why) { *why = w.readOnlyReason(mt); return why->isEmpty(); });
-    const QString what = dlg.findChildren<QLabel *>().last()->text();
+    const QString what = dlg.findChildren<QLabel *>().constLast()->text();
     CHECKQ(what.contains("sector(s) will be filled with E5.") && what.contains("1 deleted entry will be erased."), "the dialog says what it will change: " + what);
     CHECKQ(doc.disc().container()->snapshot() == staged, "the dialog's dry run leaves the staging as it was");
     const bool before = ui::DiscWindow::autoAnswer;
@@ -1344,10 +1344,10 @@ static void discMapTests() {
     CHECKQ(doc.dirty() && deleted == 0, "the disc is changed, and the map shows it at once: no deleted file, no old data");
     CHECKQ(m->grid()->current() == keepCell && m->hexText().startsWith("0000  6B 6B"), "the sector shown stays shown, read again");
     ui::WipeDialog again(&w, &doc.disc(), [&](int mt, QString *why) { *why = w.readOnlyReason(mt); return why->isEmpty(); });
-    CHECKQ(again.findChildren<QLabel *>().last()->text().startsWith("Nothing to change"), "a second time: nothing to change");
+    CHECKQ(again.findChildren<QLabel *>().constLast()->text().startsWith("Nothing to change"), "a second time: nothing to change");
     again.findChild<QLineEdit *>()->setText("0");
     emit again.findChild<QLineEdit *>()->editingFinished();
-    CHECKQ(again.options().fill == 0 && again.findChildren<QLabel *>().last()->text().contains("will be filled with 00."), "another byte: 00");
+    CHECKQ(again.options().fill == 0 && again.findChildren<QLabel *>().constLast()->text().contains("will be filled with 00."), "another byte: 00");
     ui::DiscWindow::autoAnswer = before;
 
     doc.readOnly = "test reason";
@@ -1511,7 +1511,7 @@ static void undeleteTests() {
         QByteArray got;
         CHECKQ(v->read(fs::Path({"XONE.TXT"}), &got, &err) && got == gone && v->check().ok(), "Undelete: ?ONE.TXT restored as XONE.TXT, the same bytes");
         CHECKQ(w.shown.last() == "Undeleted ?ONE.TXT as /XONE.TXT" && w.selectedFiles().size() == 1 &&
-                   w.selectedFiles()[0].path == fs::Path({"XONE.TXT"}), "said, and the file selected: " + w.shown.last());
+                   w.selectedFiles().at(0).path == fs::Path({"XONE.TXT"}), "said, and the file selected: " + w.shown.last());
         rows = deletedRows();
         CHECKQ(rows.size() == 1 && rows[0]->text(0) == "?OST.TXT  (deleted)", "one deleted row left");
         // one that can't be restored says why, and changes nothing

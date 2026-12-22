@@ -86,7 +86,7 @@ void DragOutMime::extract() const {
         for (const QString &t : std::as_const(top)) m_urls << QUrl::fromLocalFile(dir + "/" + t);
         m_json = xfer::makeJson(j, dir, m_spec.imageName, m_spec.filesystem, m_spec.generator);
         m_state->dir = dir;
-        for (const QJsonValue &v : std::as_const(j)) (v.toObject()["type"].toString() == "directory" ? m_state->dirs : m_state->files)++;
+        for (const QJsonValue &v : std::as_const(j)) (v.toObject().value("type").toString() == "directory" ? m_state->dirs : m_state->files)++;
     }
     QGuiApplication::restoreOverrideCursor();
     if (m_state->onExtracted) {

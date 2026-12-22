@@ -920,7 +920,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     if (p.has("manifest") && !c.g.dryRun) {
         QJsonArray kept;
         for (const QJsonValue &ji : std::as_const(jsonItems))
-            if (!skipped.contains(ji.toObject()["path"].toString())) kept.append(ji);
+            if (!skipped.contains(ji.toObject().value("path").toString())) kept.append(ji);
         const QByteArray doc = xfer::makeJson(kept, hostDir, c.imagePath, r.v->fsId(), c.app.program.name);
         manifest = p.value("manifest");
         QFile f(manifest);
@@ -936,7 +936,7 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     o["written"] = written;
     o["manifest"] = manifest.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(manifest);
     *res = o;
-    if (!c.g.json && !c.g.quiet) for (const QJsonValue &w : std::as_const(written)) printf("%s\n", qPrintable(w.toObject()["host"].toString()));
+    if (!c.g.json && !c.g.quiet) for (const QJsonValue &w : std::as_const(written)) printf("%s\n", qPrintable(w.toObject().value("host").toString()));
     return true;
 }
 
@@ -1264,7 +1264,7 @@ bool cmdBoot(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     Result o;
     o["boot"] = attrValueJson(*s, r.v->volumeValues().value("boot"));
     *res = o;
-    if (!c.g.json && !c.g.quiet && pos.isEmpty()) printf("%s\n", qPrintable(o["boot"].toObject()["name"].toString()));
+    if (!c.g.json && !c.g.quiet && pos.isEmpty()) printf("%s\n", qPrintable(o["boot"].toObject().value("name").toString()));
     return true;
 }
 
@@ -1293,7 +1293,7 @@ bool cmdNew(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
         if (!c.g.json && !c.g.quiet) {
             const auto formats = c.be()->formats();
             for (const QJsonValue &f : formats)
-                printf("%s\n", qPrintable(f.toObject().contains("id") ? f.toObject()["id"].toString() : f.toObject()["name"].toString()));
+                printf("%s\n", qPrintable(f.toObject().contains("id") ? f.toObject().value("id").toString() : f.toObject().value("name").toString()));
         }
         return true;
     }

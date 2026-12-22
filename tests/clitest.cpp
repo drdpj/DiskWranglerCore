@@ -260,11 +260,11 @@ int main(int argc, char **argv) {
         r = dwcli({"frobnicate", img});
         CHECK(r.exit == 2 && r.err.contains("unknown command"), "unknown command: exit 2");
         r = dwcli({"--json", "ls"});
-        CHECK(r.exit == 2 && r.json["ok"] == false && r.json["error"].toObject()["kind"] == "usage", "usage error in JSON");
+        CHECK(r.exit == 2 && r.json["ok"] == false && r.json["error"].toObject().value("kind") == "usage", "usage error in JSON");
         r = dwcli({"ls", d + "/nothing.img"});
         CHECK(r.exit == 3, "missing image: exit 3");
         r = dwcli({"new", "--list", "--json"});
-        CHECK(r.exit == 0 && r.json["result"].toObject()["formats"].toArray().size() == 1, "new --list");
+        CHECK(r.exit == 0 && r.json["result"].toObject().value("formats").toArray().size() == 1, "new --list");
         r = dwcli({"new", img, "--format=pc720", "--json"});
         CHECK(r.exit == 0 && r.json["ok"] == true && r.json["saved"] == true && QFileInfo::exists(img), "new makes the image: " + QString(r.err));
         r = dwcli({"new", img, "--format=pc720"});
@@ -284,9 +284,9 @@ int main(int argc, char **argv) {
         const QJsonObject o = r.json;
         CHECK(r.exit == 0 && o["schema"] == 1 && o["tool"] == "clitest" && o["command"] == "info" && o["ok"] == true && o["exit"] == 0 &&
                   o["error"].isNull() && o["dryRun"] == false && o["saved"] == false && o["image"] == img, "envelope fields: " + QString(r.out.left(300)));
-        CHECK(!o["result"].toObject()["volumes"].toArray().isEmpty(), "info lists the volumes");
+        CHECK(!o["result"].toObject().value("volumes").toArray().isEmpty(), "info lists the volumes");
         r = dwcli({"--json", "ls", img});
-        CHECK(r.exit == 0 && r.json["result"].toObject()["entries"].toArray().isEmpty(), "an empty disc lists nothing");
+        CHECK(r.exit == 0 && r.json["result"].toObject().value("entries").toArray().isEmpty(), "an empty disc lists nothing");
         r = dwcli({"--json", "check", img});
         CHECK(r.exit == 0 && r.json["ok"] == true, "check passes");
     }
@@ -352,10 +352,10 @@ int main(int argc, char **argv) {
         const QByteArray bad = "mkdir NEW1\nrm NOPE.TXT\nmkdir NEW2\n";
         r = dwcli({"--json", "script", img, "-"}, bad);
         CHECK(r.exit == 3 && digest(img) == before, "a failing script line abandons the whole run, image untouched (exit " + QString::number(r.exit) + ")");
-        CHECK(r.json["error"].toObject()["message"].toString().contains("script line 2"), "and the message names the line");
+        CHECK(r.json["error"].toObject().value("message").toString().contains("script line 2"), "and the message names the line");
         const QByteArray good = "mkdir NEW1\n# comment\n\nmkdir NEW2\n";
         r = dwcli({"--json", "script", img, "-"}, good);
-        CHECK(r.exit == 0 && r.json["saved"] == true && r.json["result"].toObject()["lines"].toArray().size() == 2, "a good script is one save");
+        CHECK(r.exit == 0 && r.json["saved"] == true && r.json["result"].toObject().value("lines").toArray().size() == 2, "a good script is one save");
         r = dwcli({"script", img, "-"}, "new foo\n");
         CHECK(r.exit == 2, "new can't be in a script");
     }
@@ -382,7 +382,7 @@ int main(int argc, char **argv) {
         dwcli({"put", t, d + "/h/a.txt", d + "/h/b.txt", d + "/h/c.txt", "/"});
         Run r = dwcli({"ls", t});
         QStringList l = QString::fromUtf8(r.out).split('\n', Qt::SkipEmptyParts);
-        const QJsonObject vi = dwcli({"--json", "info", t}).json["result"].toObject()["volumes"].toArray()[0].toObject()["info"].toObject();
+        const QJsonObject vi = dwcli({"--json", "info", t}).json.value("result").toObject().value("volumes").toArray().at(0).toObject().value("info").toObject();
         const qint64 total = qint64(vi["total"].toDouble()), freeB = qint64(vi["free"].toDouble());
         CHECK(r.exit == 0 && l.value(0) == QString("dos: DOS, %1 used, %2 free").arg(total - freeB).arg(freeB), "the header names the volume, its label, used and free: " + l.value(0));
         CHECK(l.size() == 4 && l[1] == "/A.TXT  A       5  2000-01-01 00:00", "no directory: no TYPE column (FAT sets the archive bit on new files): " + l.value(1));
@@ -415,8 +415,8 @@ int main(int argc, char **argv) {
         r = dwcli({"--quiet", "ls", t});
         CHECK(r.exit == 0 && r.out.isEmpty(), "-q: no text");
         r = dwcli({"--json", "ls", t});
-        CHECK(r.exit == 0 && r.json["result"].toObject()["entries"].toArray().size() == 4 &&
-                  r.json["result"].toObject()["entries"].toArray()[0].toObject()["attrs"].toObject()["readonly"] == true, "the JSON is as before");
+        CHECK(r.exit == 0 && r.json["result"].toObject().value("entries").toArray().size() == 4 &&
+                  r.json["result"].toObject().value("entries").toArray().at(0).toObject().value("attrs").toObject().value("readonly") == true, "the JSON is as before");
 
         // volume order is not name order, case is ignored, a size that is only to a record has ~ (counted in the width),
         // no dates, the volume's own letter order
@@ -436,8 +436,8 @@ int main(int argc, char **argv) {
         CHECK(l.value(3) == "/C.TXT     ASHR  123", "a volume that says so shows a size known only to a record as the plain number: " + l.value(3));
         CHECK(l.value(0).startsWith("dos: DOS (detected - see info), "), "the header carries the volume's note: " + l.value(0));
         r = dwcli({"--json", "ls", odd});
-        const QJsonArray en = r.json["result"].toObject()["entries"].toArray();
-        CHECK(en.size() == 4 && en[0].toObject()["display"] == "/DIR" && en[3].toObject()["display"] == "/A.TXT",
+        const QJsonArray en = r.json["result"].toObject().value("entries").toArray();
+        CHECK(en.size() == 4 && en[0].toObject().value("display") == "/DIR" && en[3].toObject().value("display") == "/A.TXT",
               "odd: the JSON keeps the order the volume lists them in");
     }
 
@@ -456,9 +456,9 @@ int main(int argc, char **argv) {
               "ls shows each entry by its label: " + l.join(" | "));
         CHECK(l.size() == 4 && l[1].contains(" 3  ") && l[3].contains(" 3  "), "  (each with its own size)");
         r = dwcli({"--json", "ls", t});
-        const QJsonArray es = r.json["result"].toObject()["entries"].toArray();
-        CHECK(es.size() == 3 && es[0].toObject()["label"] == "SAME" && es[0].toObject()["name"] == "C.TXT", "JSON: the label beside the name");
-        CHECK(es.size() == 3 && es[1].toObject()["name"] == "B.TXT" && es[2].toObject()["name"] == "A.TXT",
+        const QJsonArray es = r.json["result"].toObject().value("entries").toArray();
+        CHECK(es.size() == 3 && es[0].toObject().value("label") == "SAME" && es[0].toObject().value("name") == "C.TXT", "JSON: the label beside the name");
+        CHECK(es.size() == 3 && es[1].toObject().value("name") == "B.TXT" && es[2].toObject().value("name") == "A.TXT",
               "ls keeps the order the volume lists, not sorted (JSON names: C.TXT, B.TXT, A.TXT)");
         r = dwcli({"--json", "ls", img});
         CHECK(!r.out.contains("\"label\""), "no label key where a volume gives none");
@@ -475,8 +475,8 @@ int main(int argc, char **argv) {
         dwcli({"put", q, d + "/l/a.txt", d + "/l/b.txt", d + "/l/c.txt", "/"});
         r = dwcli({"--json", "rm", q, "F1", "F3", "F1"});
         Run g = dwcli({"get", q, "F1", "-"});
-        CHECK(r.exit == 0 && r.json["result"].toObject()["removed"].toInt() == 2 && g.out == "bbb",
-              QString("rm on an ordered volume: last first (removed %1, left \"%2\")").arg(r.json["result"].toObject()["removed"].toInt())
+        CHECK(r.exit == 0 && r.json["result"].toObject().value("removed").toInt() == 2 && g.out == "bbb",
+              QString("rm on an ordered volume: last first (removed %1, left \"%2\")").arg(r.json["result"].toObject().value("removed").toInt())
                   .arg(QString::fromLatin1(g.out)));
     }
 
@@ -485,13 +485,13 @@ int main(int argc, char **argv) {
         const QString t = d + "/txt.img";
         Run r = dwcli({"info", t});
         const QStringList l = QString::fromUtf8(r.out).split('\n', Qt::SkipEmptyParts);
-        const QJsonObject o = dwcli({"--json", "info", t}).json["result"].toObject();
-        const QJsonObject vi = o["volumes"].toArray()[0].toObject()["info"].toObject();
+        const QJsonObject o = dwcli({"--json", "info", t}).json.value("result").toObject();
+        const QJsonObject vi = o["volumes"].toArray().at(0).toObject().value("info").toObject();
         const qint64 total = qint64(vi["total"].toDouble()), freeB = qint64(vi["free"].toDouble());
-        const QString tier = o["chosen"].toObject()["tier"].toString();
+        const QString tier = o["chosen"].toObject().value("tier").toString();
         CHECK(r.exit == 0 && l.size() == 5, "five lines: " + QString::number(l.size()));
         CHECK(l.value(0) == "container: raw, 737280 bytes", "the container: " + l.value(0));
-        CHECK(l.value(1) == QString("detection: open: %1 (%2)").arg(o["chosen"].toObject()["description"].toString(), tier), "the detection: " + l.value(1));
+        CHECK(l.value(1) == QString("detection: open: %1 (%2)").arg(o["chosen"].toObject().value("description").toString(), tier), "the detection: " + l.value(1));
         CHECK(l.value(2) == QString("reading: %1, safe to write").arg(tier), "the reading (no format, no sides line from a backend that has neither): " + l.value(2));
         CHECK(l.value(3) == "volume dos: DOS (fat)", "the volume: " + l.value(3));
         CHECK(l.value(4) == QString("  %1 used, %2 free, %3 bytes").arg(total - freeB).arg(freeB).arg(total), "its space: " + l.value(4));
@@ -520,7 +520,7 @@ int main(int argc, char **argv) {
     printf("text output: read-only messages, exit 4\n");
     {
         const QString t = d + "/txt.img";
-        auto msg = [](const Run &r) { return r.json["error"].toObject()["message"].toString(); };
+        auto msg = [](const Run &r) { return r.json["error"].toObject().value("message").toString(); };
         const QString ro = d + "/v.ro.img", whole = d + "/w.whole.img";
         QFile::copy(t, ro);
         QFile::copy(t, whole);
@@ -572,7 +572,7 @@ int main(int argc, char **argv) {
         r = dwcli({"--json", "check", bad});
         CHECK(found && r.exit == 4, "check finds the error: exit " + QString::number(r.exit));
         r = dwcli({"--json", "put", bad, d + "/h/z.txt", "/"});
-        CHECK(r.exit == 4 && r.json["error"].toObject()["kind"] == "check" && msg(r) == "dos has errors (see check), so nothing was changed" && digest(bad) == before,
+        CHECK(r.exit == 4 && r.json["error"].toObject().value("kind") == "check" && msg(r) == "dos has errors (see check), so nothing was changed" && digest(bad) == before,
               "a change to a disc with errors: exit 4 and nothing written: " + msg(r));
         r = dwcli({"ls", bad});
         CHECK(r.exit == 0 && !QString::fromUtf8(r.out).section('\n', 0, 0).endsWith(", read-only"), "a read command still works, and the disc isn't called read-only");
@@ -580,7 +580,7 @@ int main(int argc, char **argv) {
 
     printf("map and wipe\n");
     {
-        auto msg = [](const Run &r) { return r.json["error"].toObject()["message"].toString(); };
+        auto msg = [](const Run &r) { return r.json["error"].toObject().value("message").toString(); };
         const QString m = d + "/map.img";
         dwcli({"new", m, "--format=pc720"});
         QDir().mkpath(d + "/mw");
@@ -593,25 +593,25 @@ int main(int argc, char **argv) {
         const QJsonObject res = r.json["result"].toObject();
         const QJsonArray tracks = res["tracks"].toArray();
         QString all;
-        for (const QJsonValue &t : tracks) all += t.toObject()["use"].toString();
+        for (const QJsonValue &t : tracks) all += t.toObject().value("use").toString();
         bool deletedOwner = false, keepOwner = false;
         const auto owners = res["owners"].toArray();
         for (const QJsonValue &o : owners) {
-            deletedOwner = deletedOwner || (o.toObject()["deleted"].toBool() && o.toObject()["path"].toString() == "/?ONE.TXT");
-            keepOwner = keepOwner || o.toObject()["path"].toString() == "/KEEP.TXT";
+            deletedOwner = deletedOwner || (o.toObject().value("deleted").toBool() && o.toObject().value("path").toString() == "/?ONE.TXT");
+            keepOwner = keepOwner || o.toObject().value("path").toString() == "/KEEP.TXT";
         }
-        CHECK(r.exit == 0 && res["synthetic"].toBool() && tracks.size() == 180 && tracks[0].toObject()["size"].toInt() == 256 &&
+        CHECK(r.exit == 0 && res["synthetic"].toBool() && tracks.size() == 180 && tracks[0].toObject().value("size").toInt() == 256 &&
                   all.size() == 2880, QString("map --json: a raw file with no layout, drawn as 180 tracks of 16 (%1 tracks)").arg(tracks.size()));
         CHECK(all.startsWith("BB") && all.contains('M') && all.contains('D') && all.count('#') == 12 && all.count('x') == 12 && keepOwner && deletedOwner,
               "boot sector, FATs, root, KEEP.TXT's 12 sectors, ?ONE.TXT's 12 deleted ones");
-        CHECK(res["totals"].toObject()["file"].toObject()["sectors"].toInt() == 12 && res["units"].toArray()[0].toObject()["unit"] == "sector", "totals and units");
+        CHECK(res["totals"].toObject().value("file").toObject().value("sectors").toInt() == 12 && res["units"].toArray().at(0).toObject().value("unit") == "sector", "totals and units");
         r = dwcli({"map", m});
         CHECK(r.exit == 0 && r.out.contains("(the image has no tracks of its own: drawn as tracks of 16 sectors)") &&
                   r.out.contains("\n  0/0  BB") && r.out.contains("# file") && r.out.contains("deleted file: 12 sector(s), 3072 bytes"),
               "map: the grid, the legend, the totals: " + QString(r.out.left(300)));
         // runs: the same map, a line per stretch of one kind and owner (what a hard disc gets without asking)
         r = dwcli({"--json", "map", m, "--runs"});
-        const QJsonArray runs = r.json["result"].toObject()["runs"].toArray();
+        const QJsonArray runs = r.json["result"].toObject().value("runs").toArray();
         int covered = 0, next = 0;
         bool joined = true, keepRun = false;
         QString prev;
@@ -625,8 +625,8 @@ int main(int argc, char **argv) {
             prev = key;
             if (o["use"] == "file" && o["count"].toInt() == 12) keepRun = true;
         }
-        CHECK(r.exit == 0 && !r.json["result"].toObject().contains("tracks") && r.json["result"].toObject()["sectors"].toInt() == 2880 &&
-                  covered == 2880 && joined && keepRun && runs[0].toObject()["use"] == "system" && runs[0].toObject()["from"] == "0/0/0",
+        CHECK(r.exit == 0 && !r.json["result"].toObject().contains("tracks") && r.json["result"].toObject().value("sectors").toInt() == 2880 &&
+                  covered == 2880 && joined && keepRun && runs[0].toObject().value("use") == "system" && runs[0].toObject().value("from") == "0/0/0",
               QString("map --runs --json: %1 runs, end to end, none like the one before").arg(runs.size()));
         r = dwcli({"map", m, "--runs"});
         CHECK(r.exit == 0 && r.out.startsWith("(2880 sectors, as runs") && r.out.contains("file") && r.out.contains("/KEEP.TXT") &&
@@ -635,25 +635,25 @@ int main(int argc, char **argv) {
         CHECK(r.exit == 2 && r.err.contains("give one"), "--runs and --tracks: exit 2");
         const QByteArray before = digest(m);
         r = dwcli({"--json", "--dry-run", "wipe", m});
-        const int dry = r.json["result"].toObject()["sectors"].toInt();
-        CHECK(r.exit == 0 && !r.json["saved"].toBool() && digest(m) == before && dry > 0 && r.json["result"].toObject()["entries"].toInt() == 1,
+        const int dry = r.json["result"].toObject().value("sectors").toInt();
+        CHECK(r.exit == 0 && !r.json["saved"].toBool() && digest(m) == before && dry > 0 && r.json["result"].toObject().value("entries").toInt() == 1,
               QString("wipe --dry-run: %1 sectors, 1 entry, nothing written").arg(dry));
         r = dwcli({"wipe", m, "--fill=zz"});
         CHECK(r.exit == 2 && r.err.contains("--fill is a byte in hex"), "--fill=zz: exit 2");
         r = dwcli({"--json", "wipe", m, "--fill=0xE5"});
-        CHECK(r.exit == 0 && r.json["saved"].toBool() && r.json["result"].toObject()["sectors"].toInt() == dry &&
-                  r.json["result"].toObject()["fill"] == "E5" && r.json["changes"].toArray().size() == 1, "wipe: saved, as the dry run said");
+        CHECK(r.exit == 0 && r.json["saved"].toBool() && r.json["result"].toObject().value("sectors").toInt() == dry &&
+                  r.json["result"].toObject().value("fill") == "E5" && r.json["changes"].toArray().size() == 1, "wipe: saved, as the dry run said");
         r = dwcli({"--json", "map", m});
         all.clear();
-        const auto trackList = r.json["result"].toObject()["tracks"].toArray();
-        for (const QJsonValue &t : trackList) all += t.toObject()["use"].toString();
+        const auto trackList = r.json["result"].toObject().value("tracks").toArray();
+        for (const QJsonValue &t : trackList) all += t.toObject().value("use").toString();
         CHECK(!all.contains('x') && !all.contains('o') && all.count('#') == 12, "the map afterwards: no deleted file, no old data, KEEP.TXT as it was");
         QDir().mkpath(d + "/mwout");
         r = dwcli({"get", m, "/KEEP.TXT", d + "/mwout"});
         CHECK(r.exit == 0 && slurp(d + "/mwout/KEEP.TXT") == QByteArray(3000, 'k'), "KEEP.TXT reads the same");
         r = dwcli({"--json", "wipe", m});
-        CHECK(r.exit == 0 && !r.json["saved"].toBool() && r.json["result"].toObject()["sectors"].toInt() == 0 &&
-                  r.json["result"].toObject()["entries"].toInt() == 0, "a second wipe: nothing to do, nothing saved");
+        CHECK(r.exit == 0 && !r.json["saved"].toBool() && r.json["result"].toObject().value("sectors").toInt() == 0 &&
+                  r.json["result"].toObject().value("entries").toInt() == 0, "a second wipe: nothing to do, nothing saved");
         r = dwcli({"wipe", m, "--fill=00", "--keep-deleted"});
         CHECK(r.exit == 0 && r.out.startsWith(QString("%1 sector(s) filled with 00").arg(dry).toUtf8()), "wipe --fill=00: " + QString(r.out));
         const QString ro = d + "/map.ro.img";
@@ -664,7 +664,7 @@ int main(int argc, char **argv) {
 
     printf("undelete and ls --deleted (core v1.8.0)\n");
     {
-        auto msg = [](const Run &r) { return r.json["error"].toObject()["message"].toString(); };
+        auto msg = [](const Run &r) { return r.json["error"].toObject().value("message").toString(); };
         const QString m = d + "/und.img";
         dwcli({"new", m, "--format=pc720"});
         QDir().mkpath(d + "/ud");
@@ -683,9 +683,9 @@ int main(int argc, char **argv) {
         CHECK(r.exit == 0 && lines.size() == 3 && lines.value(1) == "/?NE.BIN  5000  can be undeleted" &&
                   lines.value(2) == "/?WO.BIN  1500  can be undeleted", "ls --deleted: " + QString(r.out));
         r = dwcli({"--json", "ls", m, "--deleted"});
-        const QJsonArray e = r.json["result"].toObject()["entries"].toArray();
-        CHECK(r.exit == 0 && e.size() == 2 && e[0].toObject()["path"] == "/?NE.BIN" && e[0].toObject()["restorable"].toBool() &&
-                  e[0].toObject()["ask"].toArray() == QJsonArray{"name"} && e[0].toObject()["size"].toInt() == 5000, "ls --deleted --json");
+        const QJsonArray e = r.json["result"].toObject().value("entries").toArray();
+        CHECK(r.exit == 0 && e.size() == 2 && e[0].toObject().value("path") == "/?NE.BIN" && e[0].toObject().value("restorable").toBool() &&
+                  e[0].toObject().value("ask").toArray() == QJsonArray{"name"} && e[0].toObject().value("size").toInt() == 5000, "ls --deleted --json");
         r = dwcli({"ls", m, "--deleted", "/"});
         CHECK(r.exit == 2, "ls --deleted takes no PATH: exit 2");
         r = dwcli({"--json", "undelete", m, "/?NE.BIN"});
@@ -699,8 +699,8 @@ int main(int argc, char **argv) {
         r = dwcli({"--json", "--dry-run", "undelete", m, "?NE.BIN", "--as=ONE.BIN"});
         CHECK(r.exit == 0 && !r.json["saved"].toBool(), "--dry-run: not saved");
         r = dwcli({"--json", "undelete", m, "?NE.BIN", "--as=one.bin"});
-        CHECK(r.exit == 0 && r.json["saved"].toBool() && r.json["result"].toObject()["path"] == "/ONE.BIN" &&
-                  r.json["changes"].toArray().at(0).toObject()["op"] == "undelete", "undelete ?NE.BIN --as=one.bin: saved as /ONE.BIN");
+        CHECK(r.exit == 0 && r.json["saved"].toBool() && r.json["result"].toObject().value("path") == "/ONE.BIN" &&
+                  r.json["changes"].toArray().at(0).toObject().value("op") == "undelete", "undelete ?NE.BIN --as=one.bin: saved as /ONE.BIN");
         QDir().mkpath(d + "/udout");
         r = dwcli({"get", m, "/ONE.BIN", d + "/udout"});
         CHECK(r.exit == 0 && slurp(d + "/udout/ONE.BIN") == one, "ONE.BIN reads back the same");

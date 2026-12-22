@@ -428,12 +428,12 @@ int main(int argc, char **argv) {
         CHECK(m.cells[0].use == fs::Use::System && m.cells[1].use == fs::Use::Map && m.cells[6].use == fs::Use::Map &&
                   m.cells[7].use == fs::Use::Directory && m.cells[13].use == fs::Use::Directory, "boot sector, two FATs, the root");
         const int ccc = ownerNamed(m, "?CC.TXT"), aaa = ownerNamed(m, "?AA.TXT"), sub = ownerNamed(m, "?UB");
-        CHECK(ccc >= 0 && m.owners[ccc].deleted && cellsOf(m, ccc).size() == 6 && m.cells[cellsOf(m, ccc)[0]].use == fs::Use::Deleted,
+        CHECK(ccc >= 0 && m.owners[ccc].deleted && cellsOf(m, ccc).size() == 6 && m.cells[cellsOf(m, ccc).at(0)].use == fs::Use::Deleted,
               QString("CCC.TXT is ?CC.TXT, deleted, its 3 clusters still free (%1 sectors)").arg(ccc >= 0 ? cellsOf(m, ccc).size() : -1));
         CHECK(aaa >= 0 && cellsOf(m, aaa).size() == 6, "?AA.TXT: 3 clusters");
         CHECK(sub >= 0 && cellsOf(m, sub).size() == 2, "SUB, deleted, shown as ?UB: its one cluster");
         const int bbb = ownerNamed(m, "BBB.TXT");
-        CHECK(bbb >= 0 && cellsOf(m, bbb).size() == 6 && m.cells[cellsOf(m, bbb)[0]].use == fs::Use::File, "BBB.TXT owns its 3 clusters");
+        CHECK(bbb >= 0 && cellsOf(m, bbb).size() == 6 && m.cells[cellsOf(m, bbb).at(0)].use == fs::Use::File, "BBB.TXT owns its 3 clusters");
         const int freeSectors = count(m, fs::Use::FreeBlank) + count(m, fs::Use::FreeData) + count(m, fs::Use::Deleted);
         CHECK(qint64(freeSectors) * 512 == vol->info().free, QString("free on the map = the volume's (%1 sectors)").arg(freeSectors));
         QByteArray fatBefore, fatAfter;
@@ -532,7 +532,7 @@ int main(int argc, char **argv) {
         fd.setMapLayout(layout(256, 10, 40, 1));
         fs::UsageMap m;
         CHECK(fd.usage(&m, &err) && m.cells.size() == 400 && m.cells[394].bad == false && m.cells[395].bad && m.cells[399].bad &&
-                  m.totals()[int(fs::Use::Unreadable)].sectors == 5, "the last 5 sectors of the layout aren't in the file");
+                  m.totals().at(int(fs::Use::Unreadable)).sectors == 5, "the last 5 sectors of the layout aren't in the file");
         CHECK(m.cells[0].use == fs::Use::Outside, "no mounts: every sector outside");
     }
 

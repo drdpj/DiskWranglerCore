@@ -160,7 +160,7 @@ bool readJson(const QByteArray &json, QVector<TransferItem> *out, QString *err) 
     QJsonObject o = doc.object();
     if (o["format"].toString() != "retro-files") { *err = "the dropped data is not a retro-files list"; return false; }
     if (o["version"].toInt() != 1) { *err = QString("retro-files version %1 is not supported").arg(o["version"].toInt()); return false; }
-    const QString fs = o["source"].toObject()["filesystem"].toString();
+    const QString fs = o["source"].toObject().value("filesystem").toString();
     QString base = QUrl(o["base"].toString()).toLocalFile();
     if (base.isEmpty() || !QFileInfo(base).isDir()) { *err = "the dropped files' folder is missing"; return false; }
     QString canonBase = QFileInfo(base).canonicalFilePath();

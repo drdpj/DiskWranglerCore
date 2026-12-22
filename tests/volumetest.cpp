@@ -238,7 +238,7 @@ int main(int argc, char **argv) {
         Entry e;
         e.attrs = {{"flag", true}, {"num", 0x1900u}};
         const QMap<QString, QJsonObject> m = toy.toRetro(e);
-        CHECK(m.size() == 1 && m["toy"]["flag"].toBool() && m["toy"]["num"].toString() == "00001900", "toRetro by the specs");
+        CHECK(m.size() == 1 && m.value("toy").value("flag").toBool() && m["toy"]["num"].toString() == "00001900", "toRetro by the specs");
         const AttrValues back = toy.fromRetro(m, NodeKind::File);
         CHECK(back.value("flag").toBool() && back.value("num").toUInt() == 0x1900, "fromRetro back");
         CHECK(toy.fromRetro({{"other", QJsonObject{{"flag", true}}}}, NodeKind::File).isEmpty(), "other families are ignored");

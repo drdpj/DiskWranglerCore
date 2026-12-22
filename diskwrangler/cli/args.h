@@ -39,7 +39,7 @@ struct Parsed {
     QMap<QString, QStringList> opts;     // by long name; a flag has one empty value per use
     bool has(const QString &n) const { return opts.contains(n); }
     QString value(const QString &n, const QString &def = QString()) const {
-        return opts.contains(n) && !opts[n].isEmpty() ? opts[n].last() : def;
+        return opts.contains(n) && !opts[n].isEmpty() ? opts[n].constLast() : def;
     }
     QStringList values(const QString &n) const { return opts.value(n); }
 };

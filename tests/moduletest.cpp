@@ -200,13 +200,13 @@ int main(int argc, char **argv) {
               "toRetro: 8 digits, access WR");
         fs::AttrValues back = vol->fromRetro(r, fs::NodeKind::File);
         CHECK(back["load"].toUInt() == 0x31900u && !back["locked"].toBool(), "fromRetro: back to 18 bits");
-        CHECK(vol->fromRetro({{"fat", QJsonObject{{"readonly", true}}}}, fs::NodeKind::File)["locked"].toBool(), "fromRetro: a read-only FAT file is locked");
+        CHECK(vol->fromRetro({{"fat", QJsonObject{{"readonly", true}}}}, fs::NodeKind::File).value("locked").toBool(), "fromRetro: a read-only FAT file is locked");
         CHECK(vol->setAttrs(fs::Path({"A.PROG"}), {{"locked", true}}, &err) && vol->stat(fs::Path({"A.PROG"}), &prog, &err) &&
                   prog.attrs["locked"].toBool() && prog.attrs["load"].toUInt() == 0x31900u, "setAttrs: only locked changes");
         CHECK(vol->rename(fs::Path({"A.PROG"}), fs::Path({"B.GAME"}), &err) && vol->stat(fs::Path({"B.GAME"}), &prog, &err), "rename to B.GAME: " + err);
-        CHECK(vol->setVolumeAttrs({{"title", "RENAMED"}, {"boot", 3}}, &err) && vol->volumeValues()["title"] == "RENAMED" &&
-                  vol->volumeValues()["boot"].toInt() == 3, "title and boot option");
-        CHECK(vol->volumeAttrs()[1].choices.size() == 4 && vol->volumeAttrs()[1].choices[3] == dfs::bootOptionName(3), "boot option choices");
+        CHECK(vol->setVolumeAttrs({{"title", "RENAMED"}, {"boot", 3}}, &err) && vol->volumeValues().value("title") == "RENAMED" &&
+                  vol->volumeValues().value("boot").toInt() == 3, "title and boot option");
+        CHECK(vol->volumeAttrs().at(1).choices.size() == 4 && vol->volumeAttrs().at(1).choices[3] == dfs::bootOptionName(3), "boot option choices");
         CHECK(vol->names().fromHost("a.long name", fs::NodeKind::File) == "a.long_na" && vol->names().fromHost("plain", fs::NodeKind::File) == "plain",
               "names from the host keep a letter: " + vol->names().fromHost("a.long name", fs::NodeKind::File));
         QString why;
@@ -319,7 +319,7 @@ int main(int argc, char **argv) {
               "$ is a directory of its own");
         CHECK(vol->volumeAttrs().size() == 1 && !vol->volumeValues().contains("boot") && !vol->setVolumeAttrs({{"boot", 3}}, &err),
               "no boot option");
-        CHECK(vol->fileAttrs()[1].bits == 16, "16-bit addresses");
+        CHECK(vol->fileAttrs().at(1).bits == 16, "16-bit addresses");
         CHECK(vol->write(fs::Path(), "NEW", QByteArray(300, 'n'), {{"load", 0xFFFF1900u}, {"exec", 0x12345u}}, QDateTime(), false, &err) &&
                   vol->write(fs::Path(), "A.QUAL", "q", {}, QDateTime(), false, &err), "write: " + err);
         CHECK(vol->stat(fs::Path({"NEW"}), &e, &err) && e.attrs["load"].toUInt() == 0x1900u && e.attrs["exec"].toUInt() == 0x2345u,
@@ -422,16 +422,16 @@ int main(int argc, char **argv) {
         fs::Entry e;
         CHECK(vol->stat(fs::Path({"GAMES", "ELITE.COM"}), &e, &err) && e.attrs["hidden"].toBool() && e.attrs["readonly"].toBool() &&
                   !e.attrs["archive"].toBool(), "only the keys given change");
-        CHECK(vol->toRetro(e)["fat"]["hidden"].toBool() && vol->toRetro(e)["fat"]["readonly"].toBool(), "toRetro: the fat family");
+        CHECK(vol->toRetro(e).value("fat").value("hidden").toBool() && vol->toRetro(e).value("fat").value("readonly").toBool(), "toRetro: the fat family");
         CHECK(vol->rename(fs::Path({"GAMES", "ELITE.COM"}), fs::Path({"GAMES", "E.COM"}), &err) && vol->stat(fs::Path({"GAMES", "E.COM"}), &e, &err), "rename");
         CHECK(!vol->rename(fs::Path({"GAMES", "E.COM"}), fs::Path({"E.COM"}), &err), "no moves between directories");
-        CHECK(vol->setVolumeAttrs({{"label", "beeb disk"}}, &err) && vol->volumeValues()["label"] == "BEEB DISK", "label");
+        CHECK(vol->setVolumeAttrs({{"label", "beeb disk"}}, &err) && vol->volumeValues().value("label") == "BEEB DISK", "label");
         const device::Container::Snapshot before = c.snapshot();
         CHECK(!fd.transact([&](QString *x) {
                   return vol->write(fs::Path(), "A.TXT", "a", {}, QDateTime(), false, x) &&
                          vol->write(fs::Path({"NOWHERE"}), "B.TXT", "b", {}, QDateTime(), false, x);
               }, &err), "a transaction that fails half way: " + err);
-        CHECK(c.snapshot() == before && vol->list(fs::Path(), &l, &err) && l.size() == 1 && vol->volumeValues()["label"] == "BEEB DISK" &&
+        CHECK(c.snapshot() == before && vol->list(fs::Path(), &l, &err) && l.size() == 1 && vol->volumeValues().value("label") == "BEEB DISK" &&
                   vol->info().free < vol->info().total, "put back: A.TXT gone, the label and the FAT reloaded");
         CHECK(vol->check().ok(), "check: " + vol->check().errors.join("; "));
         CHECK(vol->remove(fs::Path({"GAMES"}), &err) && vol->list(fs::Path(), &l, &err) && l.isEmpty() && vol->info().free == vol->info().total,
@@ -547,7 +547,7 @@ int main(int argc, char **argv) {
         auto vol = std::make_shared<dfs::Volume>(disc);
         fs::Disc fd(&c);
         fd.addMount({"drive 0", vol});
-        CHECK(vol->volumeValues()["title"] == "PAD TITLE" && vol->info().title == "PAD TITLE", "the volume shows it trimmed");
+        CHECK(vol->volumeValues().value("title") == "PAD TITLE" && vol->info().title == "PAD TITLE", "the volume shows it trimmed");
         auto titleOnDisc = [&]() {
             QByteArray b;
             QString e;

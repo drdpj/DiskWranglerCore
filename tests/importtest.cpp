@@ -384,7 +384,7 @@ int main(int argc, char **argv) {
         CHECK(a.ok && a.r.added == 2 && a.r.renamed.size() == 1 && a.r.renamed[0].first == "LONG_NAM.TXT" &&
                   a.r.renamed[0].second == "LONG_N~1.TXT" && readBack(f->v(), fs::Path({"LONG_N~1.TXT"})) == "2",
               "the second LONG_NAM.TXT made in the run is called LONG_N~1.TXT");
-        CHECK(a.r.json()["renamed"].toArray().size() == 1 && a.r.json().keys() == QStringList({"added", "dirs", "renamed", "replaced", "skipped"}),
+        CHECK(a.r.json().value("renamed").toArray().size() == 1 && a.r.json().keys() == QStringList({"added", "dirs", "renamed", "replaced", "skipped"}),
               "json(): the command line's keys only");
     }
 
