@@ -1032,7 +1032,7 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    character instead of a cycle number, no boot option, and an entry's byte 6 holding the start sector's high bits
    (low nibble) and the length's (high nibble), load and exec being 16 bits (facts from the Atom DOS ROM, recorded in
    Acorn Disk Wrangler's `docs/disc-formats.md`). The DFS module reads and writes it with `dfs::Layout::atom`: the
-   space is `$` above the catalogue, so paths, drags, `.inf` files and the letter rules are DFS's unchanged, and the
+   space is `$` above the catalogue (until v1.13.0: item 14), so paths, drags, `.inf` files and the letter rules are DFS's unchanged, and the
    volume's `fsId` stays `"dfs"`. Its probe gives the reading `"atom"`: Likely and alone when a catalogue holds a file in
    the space directory (no DFS writes one), Possible after `"dfs"` otherwise (a blank Atom disc can't be told from a
    blank DFS disc), so `--fs=atom` opens one. Presets `atom-ss40` ... `atom-ds80`. The CLI's `put` takes
