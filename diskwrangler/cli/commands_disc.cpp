@@ -278,6 +278,153 @@ QString useKey(fs::Use u) {
 // would be a hundred thousand lines.
 const int MapRunsAbove = 20000;
 
+// The map being written: its JSON, and the lines of its text.
+struct MapOut {
+    QJsonArray runs, tracks;
+    QJsonObject totals;
+    QStringList lines, legend, sums;
+};
+
+// The widths of a runs listing's columns, and whether it has a volume column (a disc with one volume has none).
+struct RunColumns {
+    bool vols = false;
+    int volWidth = 3, kindWidth = 0;
+};
+
+RunColumns runColumns(Ctx &c, const fs::UsageMap &map) {
+    RunColumns w;
+    w.vols = map.units.size() > 1;
+    for (int m = 0; m < map.units.size(); ++m) w.volWidth = qMax(w.volWidth, c.img->volName(m).size());
+    for (int u = 0; u <= int(fs::Use::Unreadable); ++u)
+        w.kindWidth = qMax(w.kindWidth, fs::useName(fs::Use(u)).size());
+    return w;
+}
+
+// A sector as CYLINDER/HEAD/ID.
+QString sectorText(const fs::UsageMap &map, int cell) {
+    const fs::UsageTrack &t = map.tracks[map.trackOf(cell)];
+    return QString("%1/%2/%3").arg(t.cyl).arg(t.head).arg(t.ids[cell - t.first]);
+}
+
+QString ownerText(Ctx &c, const fs::UsageOwner &o) {
+    if (!o.label.isEmpty()) return o.label;
+    const fs::Volume *v = c.img->disc().volume(o.mount);
+    return v ? v->displayPath(o.path) : o.path.toString();
+}
+
+QJsonObject runJson(Ctx &c, const fs::UsageMap &map, const fs::UsageRun &run) {
+    const fs::UsageCell &x = map.cells[run.first];
+    QJsonObject r{{"first", run.first}, {"count", run.count}, {"use", useKey(run.use)}, {"owner", x.owner},
+                  {"from", sectorText(map, run.first)}, {"to", sectorText(map, run.first + run.count - 1)}};
+    if (x.unit >= 0) r["unit"] = x.unit;
+    if (x.mount >= 0) r["vol"] = c.img->volName(x.mount);
+    return r;
+}
+
+// SECTORS  COUNT  [VOLUME]  WHAT: its kind, its units (a volume's blocks, say) and what owns it
+QString runLine(Ctx &c, const fs::UsageMap &map, const fs::UsageRun &run, const RunColumns &w) {
+    const fs::UsageCell &x = map.cells[run.first];
+    QString what = fs::useName(run.use).leftJustified(w.kindWidth);
+    if (x.unit >= 0 && x.mount >= 0) {
+        const bool one = run.lastUnit == x.unit;
+        what += QString("  %1 %2").arg(map.units.value(x.mount),
+                                       one ? QString::number(x.unit) : QString("%1-%2").arg(x.unit).arg(run.lastUnit));
+    }
+    if (x.owner >= 0) what += "  " + ownerText(c, map.owners[x.owner]);
+    QString vol;
+    if (w.vols) vol = (x.mount >= 0 ? c.img->volName(x.mount) : QString("-")).leftJustified(w.volWidth) + "  ";
+    const int last = run.first + run.count - 1;
+    const QString sectors = run.count == 1 ? QString::number(run.first) : QString("%1-%2").arg(run.first).arg(last);
+    return QString("%1  %2  %3%4").arg(sectors, 17).arg(run.count, 9).arg(vol, what.trimmed());
+}
+
+// Runs: sectors next to each other (in the map's order: track by track) of one kind, one owner, one volume.
+void mapRuns(Ctx &c, const fs::UsageMap &map, MapOut *out) {
+    const RunColumns w = runColumns(c, map);
+    out->lines << QString("%1  %2  %3%4").arg("sectors", 17).arg("count", 9)
+                      .arg(w.vols ? QString("vol").leftJustified(w.volWidth) + "  " : QString(), QString("what"));
+    const auto runs = map.runs();
+    for (const fs::UsageRun &run : runs) {
+        out->runs.append(runJson(c, map, run));
+        out->lines << runLine(c, map, run, w);
+    }
+}
+
+// One track, and the letters of its sectors' uses, which its line of text shows too.
+QJsonObject trackJson(const fs::UsageMap &map, const fs::UsageTrack &t, QString *letters) {
+    QJsonArray own, units, ids, sizes;
+    bool uniform = true;
+    for (int i = 0; i < t.ids.size(); ++i) {
+        const fs::UsageCell &x = map.cells[t.first + i];
+        *letters += fs::useLetter(x.bad ? fs::Use::Unreadable : x.use);
+        own.append(x.owner);
+        units.append(x.unit);
+        ids.append(t.ids[i]);
+        if (t.sizes[i] != t.sizes.value(0)) uniform = false;
+    }
+    QJsonObject j{{"cyl", t.cyl}, {"head", t.head}, {"ids", ids}, {"use", *letters}, {"owner", own}, {"unit", units}};
+    for (int z : t.sizes) sizes.append(z);
+    if (uniform) j["size"] = t.sizes.value(0);
+    else j["sizes"] = sizes;
+    return j;
+}
+
+void mapTracks(const fs::UsageMap &map, MapOut *out) {
+    auto label = [](const fs::UsageTrack &t) { return QString("%1/%2").arg(t.cyl).arg(t.head); };
+    int labelWidth = 0;
+    for (const fs::UsageTrack &t : map.tracks) labelWidth = qMax(labelWidth, label(t).size());
+    for (const fs::UsageTrack &t : map.tracks) {
+        QString letters;
+        out->tracks.append(trackJson(map, t, &letters));
+        out->lines << QString("%1  %2").arg(label(t), labelWidth).arg(letters);
+    }
+}
+
+// How many sectors and bytes each kind has, and the letters' meanings.
+void mapTotals(const fs::UsageMap &map, MapOut *out) {
+    const QVector<fs::UsageMap::Total> tot = map.totals();
+    for (int u = 0; u < tot.size(); ++u) {
+        const fs::Use use = fs::Use(u);
+        out->legend << QString("%1 %2").arg(fs::useLetter(use)).arg(fs::useName(use));
+        if (!tot[u].sectors) continue;
+        out->totals[useKey(use)] = QJsonObject{{"sectors", tot[u].sectors}, {"bytes", double(tot[u].bytes)}};
+        out->sums << QString("%1: %2 sector(s), %3 bytes").arg(fs::useName(use)).arg(tot[u].sectors).arg(tot[u].bytes);
+    }
+}
+
+Result mapResult(Ctx &c, const fs::UsageMap &map, bool asRuns, const MapOut &out) {
+    QJsonArray owners, units;
+    for (const fs::UsageOwner &o : map.owners) owners.append(ownerJson(c, o));
+    for (int m = 0; m < map.units.size(); ++m)
+        units.append(QJsonObject{{"vol", c.img->volName(m)}, {"unit", map.units[m]}});
+    Result o;
+    if (asRuns) {
+        o["runs"] = out.runs;
+        o["sectors"] = map.cells.size();
+    } else {
+        o["tracks"] = out.tracks;
+    }
+    o["owners"] = owners;
+    o["totals"] = out.totals;
+    o["units"] = units;
+    o["notes"] = QJsonArray::fromStringList(map.notes);
+    o["conflicts"] = map.conflicts;
+    o["synthetic"] = map.synthetic;
+    return o;
+}
+
+void printMap(const fs::UsageMap &map, bool asRuns, const MapOut &out) {
+    if (asRuns)
+        printf("(%d sectors, as runs: the first sector counts from 0, track by track)\n", int(map.cells.size()));
+    else if (map.synthetic)
+        printf("(the image has no tracks of its own: drawn as tracks of %d sectors)\n",
+               int(map.tracks.value(0).ids.size()));
+    for (const QString &l : out.lines) printf("%s\n", qPrintable(l));
+    printf("\n%s\n\n%s\n", qPrintable(out.legend.join("  ")), qPrintable(out.sums.join("\n")));
+    if (map.conflicts) printf("%d sector(s) claimed twice\n", map.conflicts);
+    for (const QString &n : map.notes) printf("note: %s\n", qPrintable(n));
+}
+
 } // namespace
 
 bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
@@ -286,102 +433,12 @@ bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
     QString why;
     if (!c.img->disc().usage(&map, &why)) { c.fail(ExitUnsupported, why); return false; }
     const bool asRuns = p.has("runs") || (!p.has("tracks") && map.cells.size() > MapRunsAbove);
-    QJsonArray tracks, owners, runs;
-    for (const fs::UsageOwner &o : std::as_const(map.owners)) owners.append(ownerJson(c, o));
-    QStringList lines;
-    if (asRuns) {
-        // runs: sectors next to each other (in the map's order: track by track) of one kind, one owner, one volume
-        const bool vols = map.units.size() > 1;
-        int volWidth = 3;
-        for (int m = 0; m < map.units.size(); ++m) volWidth = qMax(volWidth, c.img->volName(m).size());
-        int kindWidth = 0;
-        for (int u = 0; u <= int(fs::Use::Unreadable); ++u) kindWidth = qMax(kindWidth, fs::useName(fs::Use(u)).size());
-        lines << QString("%1  %2  %3%4").arg("sectors", 17).arg("count", 9)
-                     .arg(vols ? QString("vol").leftJustified(volWidth) + "  " : QString(), QString("what"));
-        auto ownerText = [&](int o) {
-            const fs::UsageOwner &w = map.owners[o];
-            const fs::Volume *v = c.img->disc().volume(w.mount);
-            return !w.label.isEmpty() ? w.label : v ? v->displayPath(w.path) : w.path.toString();
-        };
-        const auto usageRuns = map.runs();
-        for (const fs::UsageRun &run : usageRuns) {
-            const int i = run.first, j = run.first + run.count;
-            const fs::UsageCell &x = map.cells[i];
-            const fs::Use u = run.use;
-            const int t = map.trackOf(i), lt = map.trackOf(j - 1);
-            const fs::UsageTrack &tr = map.tracks[t], &ltr = map.tracks[lt];
-            QJsonObject r{{"first", i}, {"count", j - i}, {"use", useKey(u)}, {"owner", x.owner},
-                          {"from", QString("%1/%2/%3").arg(tr.cyl).arg(tr.head).arg(tr.ids[i - tr.first])},
-                          {"to", QString("%1/%2/%3").arg(ltr.cyl).arg(ltr.head).arg(ltr.ids[j - 1 - ltr.first])}};
-            if (x.unit >= 0) r["unit"] = x.unit;
-            if (x.mount >= 0) r["vol"] = c.img->volName(x.mount);
-            runs.append(r);
-            QString what = fs::useName(u).leftJustified(kindWidth);
-            if (x.unit >= 0 && x.mount >= 0) {
-                const qint64 last = run.lastUnit;
-                what += QString("  %1 %2").arg(map.units.value(x.mount), last != x.unit ? QString("%1-%2").arg(x.unit).arg(last) : QString::number(x.unit));
-            }
-            if (x.owner >= 0) what += "  " + ownerText(x.owner);
-            const QString vol = vols ? (x.mount >= 0 ? c.img->volName(x.mount) : QString("-")).leftJustified(volWidth) + "  " : QString();
-            lines << QString("%1  %2  %3%4").arg(j - i == 1 ? QString::number(i) : QString("%1-%2").arg(i).arg(j - 1), 17)
-                         .arg(j - i, 9).arg(vol, what.trimmed());
-        }
-    }
-    int labelWidth = 0;
-    for (const fs::UsageTrack &t : std::as_const(map.tracks)) labelWidth = qMax(labelWidth, QString("%1/%2").arg(t.cyl).arg(t.head).size());
-    const auto shownTracks = asRuns ? QVector<fs::UsageTrack>() : map.tracks;
-    for (const fs::UsageTrack &t : shownTracks) {
-        QString letters;
-        QJsonArray own, units, ids;
-        bool uniform = true;
-        for (int i = 0; i < t.ids.size(); ++i) {
-            const fs::UsageCell &x = map.cells[t.first + i];
-            letters += fs::useLetter(x.bad ? fs::Use::Unreadable : x.use);
-            own.append(x.owner);
-            units.append(x.unit);
-            ids.append(t.ids[i]);
-            if (t.sizes[i] != t.sizes.value(0)) uniform = false;
-        }
-        QJsonObject j{{"cyl", t.cyl}, {"head", t.head}, {"ids", ids}, {"use", letters}, {"owner", own}, {"unit", units}};
-        if (uniform) j["size"] = t.sizes.value(0);
-        else { QJsonArray sz; for (int z : t.sizes) sz.append(z); j["sizes"] = sz; }
-        tracks.append(j);
-        lines << QString("%1  %2").arg(QString("%1/%2").arg(t.cyl).arg(t.head), labelWidth).arg(letters);
-    }
-    const QVector<fs::UsageMap::Total> tot = map.totals();
-    QJsonObject totals;
-    QStringList legend, sums;
-    for (int u = 0; u < tot.size(); ++u) {
-        const fs::Use use = fs::Use(u);
-        legend << QString("%1 %2").arg(fs::useLetter(use)).arg(fs::useName(use));
-        if (!tot[u].sectors) continue;
-        totals[useKey(use)] = QJsonObject{{"sectors", tot[u].sectors}, {"bytes", double(tot[u].bytes)}};
-        sums << QString("%1: %2 sector(s), %3 bytes").arg(fs::useName(use)).arg(tot[u].sectors).arg(tot[u].bytes);
-    }
-    QJsonArray units;
-    for (int m = 0; m < map.units.size(); ++m) units.append(QJsonObject{{"vol", c.img->volName(m)}, {"unit", map.units[m]}});
-    Result o;
-    if (asRuns) {
-        o["runs"] = runs;
-        o["sectors"] = map.cells.size();
-    } else {
-        o["tracks"] = tracks;
-    }
-    o["owners"] = owners;
-    o["totals"] = totals;
-    o["units"] = units;
-    o["notes"] = QJsonArray::fromStringList(map.notes);
-    o["conflicts"] = map.conflicts;
-    o["synthetic"] = map.synthetic;
-    *res = o;
-    if (!c.g.json && !c.g.quiet) {
-        if (asRuns) printf("(%d sectors, as runs: the first sector counts from 0, track by track)\n", int(map.cells.size()));
-        else if (map.synthetic) printf("(the image has no tracks of its own: drawn as tracks of %d sectors)\n", int(map.tracks.value(0).ids.size()));
-        for (const QString &l : std::as_const(lines)) printf("%s\n", qPrintable(l));
-        printf("\n%s\n\n%s\n", qPrintable(legend.join("  ")), qPrintable(sums.join("\n")));
-        if (map.conflicts) printf("%d sector(s) claimed twice\n", map.conflicts);
-        for (const QString &n : std::as_const(map.notes)) printf("note: %s\n", qPrintable(n));
-    }
+    MapOut out;
+    if (asRuns) mapRuns(c, map, &out);
+    else mapTracks(map, &out);
+    mapTotals(map, &out);
+    *res = mapResult(c, map, asRuns, out);
+    if (!c.g.json && !c.g.quiet) printMap(map, asRuns, out);
     return true;
 }
 
