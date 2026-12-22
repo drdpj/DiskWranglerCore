@@ -190,7 +190,8 @@ bool makeEmptyDirs(Ctx &c, const StagedFiles &s) {
 bool moveIntoPlace(Ctx &c, const StagedFiles &s, const QString &file) {
     const QString dest = s.destination(file);
     QDir().mkpath(QFileInfo(dest).absolutePath());
-    if (QFileInfo::exists(dest)) QFile::remove(dest);
+    const QFileInfo there(dest);
+    if (there.exists() || there.isSymLink()) QFile::remove(dest);      // a broken link doesn't "exist"
     if (QFile::rename(s.staged(file), dest)) return true;
     c.fail(ExitFailed, QString("cannot write %1").arg(dest));
     return false;

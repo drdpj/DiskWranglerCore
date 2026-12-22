@@ -335,6 +335,25 @@ int main(int argc, char **argv) {
         CHECK(r.exit == 0 && digest(img) != before, "--replace");
         r = dwcli({"get", img, "HELLO.TXT", "-"});
         CHECK(r.out == "hello again\r\n", "the new contents");
+#ifdef Q_OS_UNIX
+        // get: a name in the destination that is a symbolic link, to a file and to nothing (deliberate change 24)
+        QDir().mkpath(d + "/links");
+        spit(d + "/linked", "the file linked to");
+        for (const QString &to : {QString("linked"), QString("nowhere")}) {
+            const QString link = d + "/links/HELLO.TXT";
+            QFile::remove(link);
+            CHECK(QFile::link(d + "/" + to, link), "a link to " + to);
+            r = dwcli({"get", img, "HELLO.TXT", d + "/links"});
+            CHECK(r.exit == 5 && QFileInfo(link).isSymLink(), "get onto it: a conflict, as for any name there");
+            r = dwcli({"get", img, "HELLO.TXT", d + "/links", "--replace"});
+            QFile got(link);
+            CHECK(r.exit == 0 && !QFileInfo(link).isSymLink() && got.open(QIODevice::ReadOnly) &&
+                      got.readAll() == "hello again\r\n", "get --replace: the link to " + to + " is now the file");
+        }
+        QFile linked(d + "/linked");
+        CHECK(linked.open(QIODevice::ReadOnly) && linked.readAll() == "the file linked to" &&
+                  !QFileInfo::exists(d + "/nowhere"), "nothing written where the links pointed");
+#endif
     }
 
     printf("mkdir, mv, rm, script\n");
