@@ -176,6 +176,11 @@ private:
     static quint64 slotOffset(const QVector<Region> &rg, int idx);
     bool freeSlot(quint32 dir, QVector<Region> &rg, QByteArray &data, int *idx, QString *err);
     static int findActive(const QByteArray &data, const QByteArray &raw11);
+    struct TreeCheck;                            // check()'s walk of the directories
+    void checkFatCopies(Report *r) const;
+    void checkDirectory(TreeCheck *t) const;
+    void checkEntry(const DEntry &e, const QString &dirPath, quint32 dirCluster, quint32 dirParent, TreeCheck *t) const;
+    void checkSpace(const TreeCheck &t, Report *r);
     bool removeTree(quint32 cluster, int depth, QString *err);
     bool addFileInner(quint32 dir, const QString &name, const QByteArray &data, bool replace, QString *err);
     bool makeDirInner(quint32 dir, const QString &name, QString *err, quint32 *newCluster);

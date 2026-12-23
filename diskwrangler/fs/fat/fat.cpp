@@ -583,83 +583,112 @@ bool Volume::modifyInner(quint32 dir, const QString &oldName, const QString &new
 
 // ------------------------------------------------------------------- check
 
+struct Volume::TreeCheck {
+    struct Dir {
+        quint32 cluster;
+        QString path;
+        quint32 parent;
+    };
+    Report *r;
+    QVector<quint8> owned;                       // by cluster: 1 when a file or directory met so far has it
+    QVector<Dir> todo;
+    int files = 0, dirs = 0;
+};
+
 Report Volume::check() {
     Report r;
     QString err;
     if (!attached()) { r.errors << "no DOS volume"; return r; }
     if (!loadFat(&err)) { r.errors << err; return r; }
+    checkFatCopies(&r);
+    TreeCheck t{&r, QVector<quint8>(int(m_clusters) + 2, 0), {{0, "C:\\", 0}}};
+    while (!t.todo.isEmpty()) checkDirectory(&t);
+    checkSpace(t, &r);
+    return r;
+}
+
+void Volume::checkFatCopies(Report *r) const {
+    QString err;
     for (quint32 k = 1; k < m_nfats; ++k) {
         QByteArray other;
         if (rd(quint64(m_res + k * m_spf) * m_bps, m_spf * m_bps, &other, &err) && other != m_fat)
-            r.warnings << QString("FAT copy %1 differs from FAT copy 0").arg(k + 1);
+            r->warnings << QString("FAT copy %1 differs from FAT copy 0").arg(k + 1);
     }
-    if (quint8(m_fat[0]) != m_media) r.warnings << "FAT media byte differs from the boot sector";
+    if (quint8(m_fat[0]) != m_media) r->warnings << "FAT media byte differs from the boot sector";
+}
 
-    QVector<quint8> owner(int(m_clusters) + 2, 0);
-    struct Item { quint32 cluster; QString path; quint32 parent; };
-    QVector<Item> stack;
-    stack.append({0, "C:\\", 0});
-    int files = 0, dirs = 0;
-    while (!stack.isEmpty()) {
-        Item it = stack.takeLast();
-        QVector<Region> rg;
-        QByteArray dd;
-        if (!dirRegions(it.cluster, &rg, &err) || !readRegions(rg, &dd, &err)) {
-            r.errors << QString("%1: %2").arg(it.path, err);
-            continue;
-        }
-        ++dirs;
-        for (int i = 0; i + 32 <= dd.size(); i += 32) {
-            const char *p = dd.constData() + i;
-            quint8 f = quint8(p[0]);
-            if (f == 0) break;
-            if (f == 0xE5 || (p[11] & 0x0F) == 0x0F || (p[11] & 0x08)) continue;
-            DEntry e = parseEntry(p);
-            if (e.name == ".") {
-                if (e.cluster != it.cluster) r.warnings << QString("%1: '.' entry points to the wrong cluster").arg(it.path);
-                continue;
-            }
-            if (e.name == "..") {
-                if (e.cluster != it.parent) r.warnings << QString("%1: '..' entry points to the wrong cluster").arg(it.path);
-                continue;
-            }
-            QString path = it.path + e.name + (e.isDir() ? "\\" : "");
-            if (e.cluster == 0) {
-                if (e.isDir()) r.errors << path + ": directory has no cluster";
-                else if (e.size) r.errors << path + ": file has a size but no clusters";
-                if (!e.isDir()) ++files;
-                continue;
-            }
-            QVector<quint32> ch;
-            if (!chain(e.cluster, &ch, &err)) { r.errors << path + ": " + err; continue; }
-            bool crossed = false;
-            for (quint32 c : std::as_const(ch)) {
-                if (owner[int(c)]) { crossed = true; break; }
-                owner[int(c)] = 1;
-            }
-            if (crossed) { r.errors << path + ": cluster chain is cross-linked with another file or directory"; continue; }
-            if (e.isDir()) { stack.append({e.cluster, path, it.cluster}); continue; }
-            ++files;
-            quint32 need = quint32((quint64(e.size) + clusterBytes() - 1) / clusterBytes());
-            if (quint32(ch.size()) < need) r.errors << path + ": cluster chain is shorter than the file size";
-            else if (quint32(ch.size()) > need) r.warnings << path + ": has more clusters than its size needs";
-        }
+// The last directory of t's list: its entries checked, its own directories added to the list.
+void Volume::checkDirectory(TreeCheck *t) const {
+    const TreeCheck::Dir dir = t->todo.takeLast();
+    QVector<Region> rg;
+    QByteArray dd;
+    QString err;
+    if (!dirRegions(dir.cluster, &rg, &err) || !readRegions(rg, &dd, &err)) {
+        t->r->errors << QString("%1: %2").arg(dir.path, err);
+        return;
     }
-    quint32 lost = 0, used = 0, bad = 0;
+    ++t->dirs;
+    for (int i = 0; i + 32 <= dd.size(); i += 32) {
+        const char *p = dd.constData() + i;
+        const quint8 first = quint8(p[0]);
+        if (first == 0) break;
+        if (first == 0xE5 || (p[11] & 0x0F) == 0x0F || (p[11] & 0x08)) continue;
+        checkEntry(parseEntry(p), dir.path, dir.cluster, dir.parent, t);
+    }
+}
+
+void Volume::checkEntry(const DEntry &e, const QString &dirPath, quint32 dirCluster, quint32 dirParent,
+                        TreeCheck *t) const {
+    Report &r = *t->r;
+    if (e.name == ".") {
+        if (e.cluster != dirCluster) r.warnings << QString("%1: '.' entry points to the wrong cluster").arg(dirPath);
+        return;
+    }
+    if (e.name == "..") {
+        if (e.cluster != dirParent) r.warnings << QString("%1: '..' entry points to the wrong cluster").arg(dirPath);
+        return;
+    }
+    const QString path = dirPath + e.name + (e.isDir() ? "\\" : "");
+    if (e.cluster == 0) {
+        if (e.isDir()) r.errors << path + ": directory has no cluster";
+        else if (e.size) r.errors << path + ": file has a size but no clusters";
+        if (!e.isDir()) ++t->files;
+        return;
+    }
+    QVector<quint32> ch;
+    QString err;
+    if (!chain(e.cluster, &ch, &err)) { r.errors << path + ": " + err; return; }
+    for (quint32 c : std::as_const(ch)) {
+        if (t->owned[int(c)]) {
+            r.errors << path + ": cluster chain is cross-linked with another file or directory";
+            return;
+        }
+        t->owned[int(c)] = 1;
+    }
+    if (e.isDir()) { t->todo.append({e.cluster, path, dirCluster}); return; }
+    ++t->files;
+    const quint32 need = quint32((quint64(e.size) + clusterBytes() - 1) / clusterBytes());
+    if (quint32(ch.size()) < need) r.errors << path + ": cluster chain is shorter than the file size";
+    else if (quint32(ch.size()) > need) r.warnings << path + ": has more clusters than its size needs";
+}
+
+// The clusters in use that no file has (m_lost), and the volume's totals.
+void Volume::checkSpace(const TreeCheck &t, Report *r) {
+    quint32 used = 0, bad = 0;
+    m_lost = 0;
     for (quint32 c = 2; c <= maxCluster(); ++c) {
-        quint32 v = fatGet(c);
+        const quint32 v = fatGet(c);
         if (v == 0) continue;
         if (isBad(v)) { ++bad; continue; }
         ++used;
-        if (!owner[int(c)]) ++lost;
+        if (!t.owned[int(c)]) ++m_lost;
     }
-    m_lost = lost;
-    if (lost) r.warnings << QString("%1 clusters are marked in use but belong to no file (lost space)").arg(lost);
-    r.info << QString("DOS volume%1: %2 files, %3 directories, %4 of %5 clusters free (%6, %7-byte clusters)")
-                  .arg(m_label.isEmpty() ? QString() : " '" + m_label + "'",
-                       QString::number(files), QString::number(dirs - 1), QString::number(m_clusters - used - bad),
-                       QString::number(m_clusters), m_fat16 ? "FAT16" : "FAT12", QString::number(clusterBytes()));
-    return r;
+    if (m_lost)
+        r->warnings << QString("%1 clusters are marked in use but belong to no file (lost space)").arg(m_lost);
+    r->info << QString("DOS volume%1: %2 files, %3 directories, %4 of %5 clusters free (%6, %7-byte clusters)")
+                   .arg(m_label.isEmpty() ? QString() : " '" + m_label + "'",
+                        QString::number(t.files), QString::number(t.dirs - 1), QString::number(m_clusters - used - bad),
+                        QString::number(m_clusters), m_fat16 ? "FAT16" : "FAT12", QString::number(clusterBytes()));
 }
 
 // ------------------------------------------------------------------------------------------------ new discs
