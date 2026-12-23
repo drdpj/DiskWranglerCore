@@ -26,7 +26,6 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QUrl>
-#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -232,69 +231,104 @@ QByteArray makeJson(const QJsonArray &items, const QString &hostDir, const QStri
 
 // ------------------------------------------------------------------------------ reading a drop
 
+namespace {
+
+// A dropped list, checked: whose files (the filesystem), the folder they are in, and the items.
+struct DropList {
+    QString fs, base, canonicalBase;
+    QJsonArray items;
+};
+
+bool openList(const QByteArray &json, DropList *l, QString *err) {
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(json, &pe);
+    if (!doc.isObject()) { *err = "the dropped file list is not valid JSON: " + pe.errorString(); return false; }
+    const QJsonObject o = doc.object();
+    if (o["format"].toString() != "retro-files") { *err = "the dropped data is not a retro-files list"; return false; }
+    const int version = o["version"].toInt();
+    if (version != 1) { *err = QString("retro-files version %1 is not supported").arg(version); return false; }
+    l->fs = o["source"].toObject().value("filesystem").toString();
+    l->base = QUrl(o["base"].toString()).toLocalFile();
+    if (l->base.isEmpty() || !QFileInfo(l->base).isDir()) { *err = "the dropped files' folder is missing"; return false; }
+    l->canonicalBase = QFileInfo(l->base).canonicalFilePath();
+    l->items = o["items"].toArray();
+    return true;
+}
+
+// The item, with its file's contents. Its path must stay inside the drop folder, links followed.
+bool readItem(const DropList &l, const QJsonObject &it, const QString &path, TransferItem *x, QString *err) {
+    const QStringList parts = path.split('/');
+    if (path.isEmpty() || path.startsWith('/') || parts.contains("..") || parts.contains(".") || parts.contains("")) {
+        *err = QString("'%1': not a path inside the drop folder").arg(path);
+        return false;
+    }
+    x->isDir = it["type"].toString() == "directory";
+    x->name = it["name"].toString().isEmpty() ? parts.last() : it["name"].toString();
+    x->sourceFs = l.fs;
+    x->when = QDateTime::fromString(it["modified"].toString(), "yyyy-MM-ddTHH:mm:ss");
+    const QJsonObject attrs = it["attributes"].toObject();
+    for (auto a = attrs.begin(); a != attrs.end(); ++a) x->attrs[a.key()] = a.value().toObject();
+    const QString abs = QDir(l.base).filePath(path);
+    const QString canon = QFileInfo(abs).canonicalFilePath();
+    if (canon.isEmpty() || !canon.startsWith(l.canonicalBase + "/")) {
+        *err = QString("'%1': the dropped file is missing or outside the drop folder").arg(path);
+        return false;
+    }
+    if (x->isDir) return true;
+    QFile f(abs);
+    if (!f.open(QIODevice::ReadOnly)) { *err = QString("%1: %2").arg(path, f.errorString()); return false; }
+    x->data = f.readAll();
+    if (it.contains("size") && qint64(it["size"].toDouble()) != x->data.size()) {
+        *err = QString("'%1': the file is not the size the list says").arg(path);
+        return false;
+    }
+    return true;
+}
+
+// The items put in their folders, by path; one whose folder isn't listed (before it) is at the top.
+class ItemTree {
+public:
+    void add(const QString &path, const TransferItem &x) {
+        const int idx = int(m_nodes.size());
+        m_nodes.push_back({x, {}});
+        const QString parent = path.contains('/') ? path.left(path.lastIndexOf('/')) : QString();
+        const auto p = m_byPath.find(parent);
+        if (!parent.isEmpty() && p != m_byPath.end() && node(p->second).x.isDir) node(p->second).kids.push_back(idx);
+        else m_roots.push_back(idx);
+        m_byPath[path] = idx;
+    }
+    void build(QVector<TransferItem> *out) const {
+        for (int r : m_roots) out->append(built(r));
+    }
+
+private:
+    struct Node { TransferItem x; std::vector<int> kids; };
+    Node &node(int i) { return m_nodes[size_t(i)]; }
+    TransferItem built(int i) const {
+        TransferItem x = m_nodes[size_t(i)].x;
+        for (int k : m_nodes[size_t(i)].kids) x.kids.append(built(k));
+        return x;
+    }
+    std::vector<Node> m_nodes;
+    std::vector<int> m_roots;
+    std::map<QString, int> m_byPath;
+};
+
+} // namespace
+
 bool readJson(const QByteArray &json, QVector<TransferItem> *out, QString *err) {
     out->clear();
-    QJsonParseError pe;
-    QJsonDocument doc = QJsonDocument::fromJson(json, &pe);
-    if (!doc.isObject()) { *err = "the dropped file list is not valid JSON: " + pe.errorString(); return false; }
-    QJsonObject o = doc.object();
-    if (o["format"].toString() != "retro-files") { *err = "the dropped data is not a retro-files list"; return false; }
-    if (o["version"].toInt() != 1) { *err = QString("retro-files version %1 is not supported").arg(o["version"].toInt()); return false; }
-    const QString fs = o["source"].toObject().value("filesystem").toString();
-    QString base = QUrl(o["base"].toString()).toLocalFile();
-    if (base.isEmpty() || !QFileInfo(base).isDir()) { *err = "the dropped files' folder is missing"; return false; }
-    QString canonBase = QFileInfo(base).canonicalFilePath();
-
-    struct Node { TransferItem x; std::vector<int> kids; };
-    std::vector<Node> nodes;
-    std::vector<int> roots;
-    std::map<QString, int> byPath;
-    const auto list = o["items"].toArray();
-    for (const QJsonValue &v : list) {
-        QJsonObject it = v.toObject();
-        QString path = it["path"].toString();
-        QStringList parts = path.split('/');
-        if (path.isEmpty() || path.startsWith('/') || parts.contains("..") || parts.contains(".") || parts.contains("")) {
-            *err = QString("'%1': not a path inside the drop folder").arg(path);
-            return false;
-        }
-        Node n;
-        TransferItem &x = n.x;
-        x.isDir = it["type"].toString() == "directory";
-        x.name = it["name"].toString().isEmpty() ? parts.last() : it["name"].toString();
-        x.sourceFs = fs;
-        x.when = QDateTime::fromString(it["modified"].toString(), "yyyy-MM-ddTHH:mm:ss");
-        const QJsonObject attrs = it["attributes"].toObject();
-        for (auto a = attrs.begin(); a != attrs.end(); ++a) x.attrs[a.key()] = a.value().toObject();
-        QString abs = QDir(base).filePath(path);
-        QString canon = QFileInfo(abs).canonicalFilePath();
-        if (canon.isEmpty() || !canon.startsWith(canonBase + "/")) {
-            *err = QString("'%1': the dropped file is missing or outside the drop folder").arg(path);
-            return false;
-        }
-        if (!x.isDir) {
-            QFile f(abs);
-            if (!f.open(QIODevice::ReadOnly)) { *err = QString("%1: %2").arg(path, f.errorString()); return false; }
-            x.data = f.readAll();
-            if (it.contains("size") && qint64(it["size"].toDouble()) != x.data.size()) {
-                *err = QString("'%1': the file is not the size the list says").arg(path);
-                return false;
-            }
-        }
-        int idx = int(nodes.size());
-        nodes.push_back(n);
-        QString parent = parts.size() > 1 ? path.left(path.lastIndexOf('/')) : QString();
-        auto p = byPath.find(parent);
-        if (!parent.isEmpty() && p != byPath.end() && nodes[size_t(p->second)].x.isDir) nodes[size_t(p->second)].kids.push_back(idx);
-        else roots.push_back(idx);             // a parent that isn't listed: take it as a top-level item
-        byPath[path] = idx;
+    DropList list;
+    if (!openList(json, &list, err)) return false;
+    ItemTree tree;
+    for (const QJsonValue &v : std::as_const(list.items)) {
+        const QJsonObject it = v.toObject();
+        const QString path = it["path"].toString();
+        TransferItem x;
+        if (!readItem(list, it, path, &x, err)) return false;
+        tree.add(path, x);
     }
-    std::function<TransferItem(int)> build = [&](int i) {
-        TransferItem x = nodes[size_t(i)].x;
-        for (int k : nodes[size_t(i)].kids) x.kids.append(build(k));
-        return x;
-    };
-    for (int r : roots) out->append(build(r));
+    tree.build(out);
     if (out->isEmpty()) { *err = "the dropped list has no files"; return false; }
     return true;
 }
