@@ -75,80 +75,93 @@ void decideSides(int il, int seq, bool *isSequential, bool *confirmed) {
     *confirmed = (il >= 0) != (seq >= 0);
 }
 
-QVector<fs::Candidate> Probe::probe(const fs::ProbeContext &ctx) const {
+// ----- what a disc may be known by. Each fills c, and says whether it is one.
+
+// A boot sector's BPB.
+static bool byBpb(const fs::ProbeContext &ctx, fs::Candidate *c) {
     const quint64 size = quint64(ctx.size());
-    if (size < 512) return {};
-    const QByteArray s01 = ctx.stored(0, 512);
+    const QByteArray boot = ctx.stored(0, 512);
+    Params p;
+    if (!Volume::readBpb(boot, &p) || !Volume::plausible(p)) return false;
+    const quint64 v = quint64(p.total) * p.bps;
+    if (v > 64ull * 1024 * 1024 || quint8(boot[0]) == 0) return false;
+    Found f;
+    f.fullSize = qMax(size, v);
+    const char *pc = v == 368640 ? "360K" : v == 737280 ? "720K" : v == 1228800 ? "1.2M" : v == 1474560 ? "1.44M" : nullptr;
+    c->name = pc ? "PC FAT" : "FAT";
+    c->description = pc ? QString("PC %1 FAT floppy").arg(pc) : QString("FAT12/16 volume (%1)").arg(sizeText(v));
+    // PC floppies are always stored interleaved, so they have no side order to detect or change
+    if (size < v)
+        f.notes << QString("the image file is %1 bytes shorter than the volume; it will be padded with zeros when saved")
+                       .arg(v - size);
+    c->evidence << "a boot sector with a BPB";
+    c->notes = f.notes;
+    c->data = f;
+    return true;
+}
+
+// No BPB (old DOS 1.x / 2.0 images): a PC floppy's size and the media byte.
+static bool byPcSize(const fs::ProbeContext &ctx, fs::Candidate *c) {
+    struct Std { quint64 size; Format fmt; const char *name; };
+    static const Std stds[] = {{368640, FmtPc360, "PC 360K FAT floppy"}, {737280, FmtPc720, "PC 720K FAT floppy"},
+                               {1228800, FmtPc1200, "PC 1.2M FAT floppy"}, {1474560, FmtPc1440, "PC 1.44M FAT floppy"}};
+    const quint64 size = quint64(ctx.size());
+    for (const Std &s : stds) {
+        if (size != s.size) continue;
+        const QByteArray fat = ctx.stored(512, 3);
+        if (quint8(fat[0]) != Volume::standard(s.fmt).media || quint8(fat[1]) != 0xFF || quint8(fat[2]) != 0xFF) continue;
+        Found f;
+        f.format = s.fmt;
+        f.fromTable = true;
+        f.fullSize = size;
+        c->name = "PC FAT";
+        c->description = QString(s.name) + " (no BPB)";
+        c->evidence << "a PC floppy's size, and a FAT with its media byte in sector 1";
+        c->data = f;
+        return true;
+    }
+    return false;
+}
+
+// Acorn DOS Plus 800K: FAT at byte 0, media byte FD. 80 cylinders x 2 sides x 5 x 1024 bytes; DOS Plus numbers these
+// sectors in interleaved order, so an interleaved file needs no mapping.
+static bool byDosPlus(const fs::ProbeContext &ctx, fs::Candidate *c) {
+    const quint64 full = 819200;
+    if (quint64(ctx.size()) != full) return false;
+    const QByteArray fat = ctx.stored(0, 3);
+    if (quint8(fat[0]) != 0xFD || quint8(fat[1]) != 0xFF || quint8(fat[2]) != 0xFF) return false;
+    Found f;
+    f.acorn800 = true;
+    f.format = FmtAcorn800;
+    f.fromTable = true;
+    f.fullSize = full;
+    f.sides.trackBytes = 5120;
+    f.sides.cylinders = 80;
+    f.sides.sideFirst = false;                 // numbered sector, side, track
+    if (ctx.forceSequential >= 0) {
+        f.sides.sequential = ctx.forceSequential == 1;
+    } else {
+        device::SideOrder il = f.sides, sq = f.sides;
+        il.sequential = false;
+        sq.sequential = true;
+        decideSides(sideScore(*ctx.container, full, il, int(FmtAcorn800)),
+                    sideScore(*ctx.container, full, sq, int(FmtAcorn800)), &f.sides.sequential, &f.sidesConfirmed);
+    }
+    c->name = "DOS Plus";
+    c->description = "Acorn DOS Plus 800K floppy";
+    if (f.sides.sequential) c->description += ", sequential sides";
+    c->evidence << "a FAT with media byte FD at the start of an 800K disc";
+    c->data = f;
+    return true;
+}
+
+QVector<fs::Candidate> Probe::probe(const fs::ProbeContext &ctx) const {
+    if (ctx.size() < 512) return {};
     fs::Candidate c;
     c.fsId = "fat";
     c.name = "FAT";
     c.tier = fs::Tier::Likely;
-    Found f;
-
-    // a boot sector BPB
-    Params p;
-    if (Volume::readBpb(s01, &p) && Volume::plausible(p) && quint64(p.total) * p.bps <= 64ull * 1024 * 1024 &&
-        quint8(s01[0]) != 0) {
-        f.fullSize = qMax(size, quint64(p.total) * p.bps);
-        const quint64 v = quint64(p.total) * p.bps;
-        const bool pc = v == 368640 || v == 737280 || v == 1228800 || v == 1474560;
-        c.name = pc ? "PC FAT" : "FAT";
-        c.description = pc ? QString("PC %1 FAT floppy").arg(v == 368640 ? "360K" : v == 737280 ? "720K" : v == 1228800 ? "1.2M" : "1.44M")
-                           : QString("FAT12/16 volume (%1)").arg(sizeText(v));
-        // PC floppies are always stored interleaved, so they have no side order to detect or change
-        if (size < v) f.notes << QString("the image file is %1 bytes shorter than the volume; it will be padded with zeros when saved").arg(v - size);
-        c.evidence << "a boot sector with a BPB";
-        c.notes = f.notes;
-        c.data = f;
-        return {c};
-    }
-    // no BPB (old DOS 1.x / 2.0 images): a PC floppy's size and the media byte
-    struct Std { quint64 size; Format fmt; const char *name; };
-    static const Std stds[] = {{368640, FmtPc360, "PC 360K FAT floppy"}, {737280, FmtPc720, "PC 720K FAT floppy"},
-                               {1228800, FmtPc1200, "PC 1.2M FAT floppy"}, {1474560, FmtPc1440, "PC 1.44M FAT floppy"}};
-    for (const Std &s : stds) {
-        if (size < s.size) continue;
-        const QByteArray fat = ctx.stored(512, 3);
-        if (size == s.size && quint8(fat[0]) == Volume::standard(s.fmt).media && quint8(fat[1]) == 0xFF && quint8(fat[2]) == 0xFF) {
-            f.format = s.fmt;
-            f.fromTable = true;
-            f.fullSize = size;
-            c.name = "PC FAT";
-            c.description = QString(s.name) + " (no BPB)";
-            c.evidence << "a PC floppy's size, and a FAT with its media byte in sector 1";
-            c.data = f;
-            return {c};
-        }
-    }
-    // Acorn DOS Plus 800K: FAT at byte 0, media byte FD. 80 cylinders x 2 sides x 5 x 1024 bytes; DOS Plus numbers
-    // these sectors in interleaved order, so an interleaved file needs no mapping.
-    if (size == 819200) {
-        const QByteArray fat = ctx.stored(0, 3);
-        if (quint8(fat[0]) == 0xFD && quint8(fat[1]) == 0xFF && quint8(fat[2]) == 0xFF) {
-            f.acorn800 = true;
-            f.format = FmtAcorn800;
-            f.fromTable = true;
-            f.fullSize = 819200;
-            f.sides.trackBytes = 5120;
-            f.sides.cylinders = 80;
-            f.sides.sideFirst = false;                 // numbered sector, side, track
-            if (ctx.forceSequential >= 0) {
-                f.sides.sequential = ctx.forceSequential == 1;
-            } else {
-                device::SideOrder il = f.sides, sq = f.sides;
-                il.sequential = false;
-                sq.sequential = true;
-                decideSides(sideScore(*ctx.container, 819200, il, int(FmtAcorn800)),
-                            sideScore(*ctx.container, 819200, sq, int(FmtAcorn800)), &f.sides.sequential, &f.sidesConfirmed);
-            }
-            c.name = "DOS Plus";
-            c.description = "Acorn DOS Plus 800K floppy";
-            if (f.sides.sequential) c.description += ", sequential sides";
-            c.evidence << "a FAT with media byte FD at the start of an 800K disc";
-            c.data = f;
-            return {c};
-        }
-    }
+    if (byBpb(ctx, &c) || byPcSize(ctx, &c) || byDosPlus(ctx, &c)) return {c};
     return {};
 }
 
