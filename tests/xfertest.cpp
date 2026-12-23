@@ -16,6 +16,8 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <csignal>
+#include <sys/resource.h>
 #endif
 #include <QElapsedTimer>
 #include <diskwrangler/device/hostfile.h>
@@ -395,6 +397,19 @@ int main(int argc, char **argv) {
         CHECK(moveOnto(b, w + "/link") && !QFileInfo(w + "/link").isSymLink() && slurp(a) == "again",
               "moveOnto a symbolic link: the link goes, its file stays");
 
+        // no room: no file may grow (nothing is printed until the limit is off again)
+        QStringList top, errors; QJsonArray j;
+        std::signal(SIGXFSZ, SIG_IGN);
+        struct rlimit was;
+        getrlimit(RLIMIT_FSIZE, &was);
+        struct rlimit none = was;
+        none.rlim_cur = 0;
+        setrlimit(RLIMIT_FSIZE, &none);
+        writeHost({file("Small", "a few bytes")}, w + "/full", PlannedSidecarPolicy(), &top, &j, &errors);
+        setrlimit(RLIMIT_FSIZE, &was);
+        CHECK(errors.size() == 1 && errors[0].startsWith("Small: ") && top.isEmpty() && j.isEmpty(),
+              qPrintable("a small file with no room for it is an error: " + errors.join("; ")));
+        CHECK(!QFileInfo::exists(w + "/full/Small"), "and part of it isn't left");
 #endif
     }
 

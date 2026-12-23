@@ -31,6 +31,8 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include <diskwrangler/device/hostfile.h>
+
 namespace dw {
 
 static const int kMaxShown = 1024 * 1024;     // keep the window responsive for very large files
@@ -125,7 +127,7 @@ void ViewerDialog::saveText() {
     QString p = QFileDialog::getSaveFileName(this, "Save as text", m_title + suffix);
     if (p.isEmpty()) return;
     QFile f(p);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(m_edit->toPlainText().toUtf8()) < 0)
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || !writeAll(f, m_edit->toPlainText().toUtf8()))
         QMessageBox::warning(this, "Save", f.errorString());
 }
 

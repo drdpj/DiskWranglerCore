@@ -254,7 +254,7 @@ int main(int argc, char **argv) {
     printf("usage, version, new\n");
     {
         Run r = dwcli({"--version"});
-        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.16.0)"), "--version: " + QString(r.out.trimmed()));
+        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.17.0)"), "--version: " + QString(r.out.trimmed()));
         r = dwcli({"rm", "--help"});
         CHECK(r.exit == 0 && r.out.startsWith("usage: clitest rm IMAGE PATH...") && r.out.contains("\noptions: -r, --recursive  --force\n"),
               "rm --help lists its options: " + QString(r.out));
@@ -321,6 +321,37 @@ int main(int argc, char **argv) {
         r = dwcli({"get", img, "NOPE.TXT", d + "/out"});
         CHECK(r.exit == 3, "get of a missing file: exit 3");
     }
+
+#ifndef Q_OS_WIN
+    printf("a file on the computer that can't be written (deliberate changes 31 and 32)\n");
+    {
+        // small files: their bytes wait in memory, so the write itself seems to work
+        const QString to = d + "/full";
+        QDir().mkpath(to);
+        spit(to + "/HELLO.TXT", "mine");
+        g_prefix = QStringList{"sh", "-c", "trap '' XFSZ; ulimit -f 0; exec \"$0\" \"$@\""};    // no file may grow
+        Run r = dwcli({"get", img, "HELLO.TXT", to, "--replace"});
+        CHECK(r.exit == 1 && !r.err.isEmpty(), "get with no room: exit 1, and the reason: " + r.err);
+        CHECK(slurp(to + "/HELLO.TXT") == "mine", "get --replace with no room: the file there is as it was");
+        CHECK(QDir(to).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot) == QStringList{"HELLO.TXT"},
+              "and nothing else is left there");
+        g_prefix = QStringList{"sh", "-c", "exec \"$0\" \"$@\" >/dev/full"};
+        if (QFileInfo::exists("/dev/full")) {
+            r = dwcli({"get", img, "HELLO.TXT", "-"});
+            CHECK(r.exit == 1 && !r.err.isEmpty(), "get to '-' with no room: exit 1, and the reason: " + r.err);
+        }
+        g_prefix.clear();
+        if (QFileInfo::exists("/dev/full")) {
+            r = dwcli({"get", img, "HELLO.TXT", to, "--replace", "--manifest=/dev/full"});
+            CHECK(r.exit == 1 && !r.err.isEmpty(), "a manifest with no room: exit 1, and the reason: " + r.err);
+        }
+        spit(to + "/list.json", "old");
+        r = dwcli({"get", img, "HELLO.TXT", to, "--replace", "--manifest=" + to + "/list.json"});
+        CHECK(r.exit == 0 && slurp(to + "/list.json").startsWith("{"), "a manifest in the place of one there: " + r.err);
+        CHECK(QDir(to).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).size() == 2,
+              "and nothing else is left there");
+    }
+#endif
 
     printf("one transaction, one save\n");
     {

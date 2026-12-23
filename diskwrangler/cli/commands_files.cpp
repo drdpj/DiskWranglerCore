@@ -89,9 +89,10 @@ bool getToStdout(Ctx &c, const QVector<TransferItem> &items) {
     if (c.g.json) { c.fail(ExitUsage, "get to '-' (stdout) can't be combined with --json"); return false; }
     if (items.size() != 1 || items[0].isDir) { c.fail(ExitUsage, "get to '-' needs exactly one file"); return false; }
     const QByteArray d = items[0].data;
-    fwrite(d.constData(), 1, size_t(d.size()), stdout);
-    fflush(stdout);
-    return true;
+    const bool written = fwrite(d.constData(), 1, size_t(d.size()), stdout) == size_t(d.size());
+    if (fflush(stdout) == 0 && written) return true;
+    c.fail(ExitFailed, "cannot write to standard output");
+    return false;
 }
 
 // --user-folders=auto: a folder per user when the files come from more than one user area
@@ -233,17 +234,21 @@ bool manifestAllowed(Ctx &c, const Parsed &p) {
 }
 
 // --manifest: the files written, as a retro-files document. A symbolic link of that name is replaced by it, not written
-// through; but for one in /dev, which is the system's (--manifest=/dev/stdout).
+// through; but for one in /dev, which is the system's (--manifest=/dev/stdout). Written beside the file and moved into its
+// place, so a failure leaves what was there.
 bool writeManifest(Ctx &c, const VolRef &r, const StagedFiles &s, const QString &file) {
     QJsonArray kept;
     for (const QJsonValue &ji : s.jsonItems)
         if (!s.skipped.contains(ji.toObject().value("path").toString())) kept.append(ji);
     const QByteArray doc = xfer::makeJson(kept, s.hostDir, c.imagePath, r.v->fsId(), c.app.program.name);
     const QFileInfo there(file);
-    if (there.isSymLink() && there.absolutePath() != "/dev") QFile::remove(file);
-    QFile f(file);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(doc) == doc.size()) return true;
-    c.fail(ExitFailed, QString("cannot write %1: %2").arg(file, f.errorString()));
+    const bool device = there.absolutePath() == "/dev" || (there.exists() && !there.isFile() && !there.isSymLink());
+    QFile f(device ? file : there.absoluteDir().filePath(".dwlist-" + QUuid::createUuid().toString(QUuid::Id128).left(8)));
+    const bool written = f.open(QIODevice::WriteOnly | QIODevice::Truncate) && writeAll(f, doc);
+    f.close();
+    if (written && (device || moveOnto(f.fileName(), file))) return true;
+    c.fail(ExitFailed, QString("cannot write %1: %2").arg(file, written ? "it can't be replaced" : f.errorString()));
+    if (!device) QFile::remove(f.fileName());
     return false;
 }
 

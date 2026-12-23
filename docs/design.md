@@ -1076,3 +1076,9 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    `transferName` (a copy is `$.NAME`, so the letter rules and `.inf` files are as they were); `TransferItem::listed`
    keeps the source's own name for messages. A real `$` file's item carries family `atom`, `"qualifier": "$"`. A DFS
    disc is not affected. Tests: `moduletest`; Acorn Disk Wrangler's console cases. `DW_CORE_VERSION` is 1.13.0.
+15. **Host files written so that nothing is lost (core v1.17.0, series `review-2`).** The review found that a small file
+   written to a full disc was cut short with exit 0 (its bytes waited in memory and nobody looked at `close()`), and that
+   a file replaced was deleted before the new one was moved in. `device/hostfile.h`: `writeAll` (written and handed to
+   the system, or false), `moveOnto` (from `hostname.h`: one step, so a failure leaves what was there), `copyOnto` and
+   `sameFile` (one file under two names). `HostPlan`, `get` to `-`, `--manifest` and the viewer's Save as text report
+   such a failure. Tests: `xfertest` and `clitest` sections. `DW_CORE_VERSION` is 1.17.0.

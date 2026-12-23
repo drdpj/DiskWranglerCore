@@ -30,6 +30,8 @@
 #include <memory>
 #include <vector>
 
+#include <diskwrangler/device/hostfile.h>
+
 namespace dw {
 namespace xfer {
 
@@ -181,9 +183,13 @@ bool HostPlan::writeFile(const Node &n, const QString &relDir, const Out &out) c
     const QString abs = absolute(relDir, n.host), rel = under(relDir, n.host);
     const QByteArray data = m_policy.content(x);
     clearBrokenLink(abs);
+    const bool fresh = !QFileInfo::exists(abs);
     QFile f(abs);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(data) != data.size()) {
+    const bool opened = f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+    if (!opened || !writeAll(f, data)) {
         out.errors->append(QString("%1: %2").arg(m_policy.errorLabel(x), f.errorString()));
+        f.close();
+        if (opened && fresh) QFile::remove(abs);  // part of a file is no use
         return false;
     }
     f.close();
@@ -202,7 +208,7 @@ void HostPlan::writeSidecar(const Node &n, const QString &relDir, const Out &out
     const QString abs = absolute(relDir, n.sidecar);
     clearBrokenLink(abs);
     QFile f(abs);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(m_policy.sidecar(*n.item)) < 0)
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || !writeAll(f, m_policy.sidecar(*n.item)))
         out.errors->append(QString("%1: %2").arg(n.sidecar, f.errorString()));
     else if (out.topLevel)
         out.topLevel->append(under(relDir, n.sidecar));
