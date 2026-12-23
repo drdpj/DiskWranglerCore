@@ -21,6 +21,7 @@ INCLUDEPATH += $$PWD
 HEADERS += $$PWD/diskwrangler/app/clock.h \
            $$PWD/diskwrangler/device/container.h \
            $$PWD/diskwrangler/device/linear.h \
+           $$PWD/diskwrangler/device/hostfile.h \
            $$PWD/diskwrangler/device/safesave.h \
            $$PWD/diskwrangler/device/sideorder.h \
            $$PWD/diskwrangler/device/staged.h
@@ -29,6 +30,7 @@ SOURCES += $$PWD/diskwrangler/app/clock.cpp \
            $$PWD/diskwrangler/device/container_formats.cpp \
            $$PWD/diskwrangler/device/linear.cpp \
            $$PWD/diskwrangler/device/lzhuf.cpp \
+           $$PWD/diskwrangler/device/hostfile.cpp \
            $$PWD/diskwrangler/device/safesave.cpp \
            $$PWD/diskwrangler/device/sideorder.cpp
 }

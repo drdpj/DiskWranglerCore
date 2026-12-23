@@ -27,6 +27,7 @@
 
 #include <diskwrangler/cli/output.h>
 #include <diskwrangler/fs/usage.h>
+#include <diskwrangler/device/hostfile.h>
 #include <diskwrangler/xfer/hostname.h>
 
 namespace dw {

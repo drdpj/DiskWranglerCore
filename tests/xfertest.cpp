@@ -18,6 +18,7 @@
 #include <unistd.h>
 #endif
 #include <QElapsedTimer>
+#include <diskwrangler/device/hostfile.h>
 #include <diskwrangler/xfer/hostname.h>
 #include <diskwrangler/xfer/hostread.h>
 #include <diskwrangler/xfer/mime.h>
@@ -368,6 +369,32 @@ int main(int argc, char **argv) {
                 QFile::setPermissions(h + "/locked/no.txt", QFileDevice::ReadOwner | QFileDevice::WriteOwner);
             }
         }
+#endif
+    }
+
+    printf("== writing files so that nothing is lost\n");
+    {
+        const QString w = tmp.path() + "/w", a = w + "/a", b = w + "/b";
+        spit(a, "new"); spit(b, "old");
+        CHECK(!moveOnto(w + "/none", b) && slurp(b) == "old", "moveOnto that fails: the file there is as it was");
+        CHECK(moveOnto(a, b) && slurp(b) == "new" && !QFileInfo::exists(a), "moveOnto replaces a file");
+        QString err;
+        CHECK(!copyOnto(w + "/none", b, &err) && !err.isEmpty() && slurp(b) == "new", "copyOnto that fails: the same");
+        spit(a, "again");
+        QFile::setPermissions(a, QFileDevice::ReadOwner);
+        CHECK(copyOnto(a, b, &err) && slurp(b) == "again" && slurp(a) == "again" && QFileInfo(b).isWritable(),
+              "copyOnto replaces a file; the copy of a read-only one can be written to");
+        CHECK(QDir(w).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot) == QStringList({"a", "b"}),
+              "neither leaves anything behind");
+        CHECK(sameFile(a, w + "/../w/a") && !sameFile(a, b) && !sameFile(a, w + "/none"), "sameFile");
+#ifdef Q_OS_UNIX
+        QFile::link(a, w + "/link");
+        CHECK(sameFile(a, w + "/link") && sameFile(w + "/link", a), "a symbolic link and its file are the same");
+        CHECK(::link(QFile::encodeName(a).constData(), QFile::encodeName(w + "/hard").constData()) == 0 &&
+              !sameFile(a, w + "/hard"), "two hard links aren't");
+        CHECK(moveOnto(b, w + "/link") && !QFileInfo(w + "/link").isSymLink() && slurp(a) == "again",
+              "moveOnto a symbolic link: the link goes, its file stays");
+
 #endif
     }
 

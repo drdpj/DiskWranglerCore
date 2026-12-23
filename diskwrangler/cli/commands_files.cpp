@@ -31,6 +31,7 @@
 #include <memory>
 
 #include <diskwrangler/cli/output.h>
+#include <diskwrangler/device/hostfile.h>
 #include <diskwrangler/xfer/hostname.h>
 
 namespace dw {

@@ -36,11 +36,13 @@ add_library(diskwrangler-device STATIC
     diskwrangler/device/container_formats.cpp
     diskwrangler/device/linear.cpp
     diskwrangler/device/lzhuf.cpp
+    diskwrangler/device/hostfile.cpp
     diskwrangler/device/safesave.cpp
     diskwrangler/device/sideorder.cpp
     diskwrangler/app/clock.h
     diskwrangler/device/container.h
     diskwrangler/device/linear.h
+    diskwrangler/device/hostfile.h
     diskwrangler/device/safesave.h
     diskwrangler/device/sideorder.h
     diskwrangler/device/staged.h)
