@@ -328,8 +328,8 @@ bool Disc::writeCatalogue(QString *err) {
 }
 
 // The size a Watford disc's first catalogue gives: the start of the second's lowest file (the true size while it has
-// none), so that Acorn DFS, which can't see those files, finds no room among them. Watford's DFS 1.44 and DDFS 1.54T set
-// it so on every save. Never below the top of the first catalogue's own files. cat1, cat2: in descending order.
+// none), so that Acorn DFS, which can't see those files, finds no room among them. Watford's DFS 1.44 and DDFS 1.54T
+// set it so on every save. Never below the top of the first catalogue's own files. cat1, cat2: in descending order.
 static quint32 watfordFirstSize(const QVector<File> &cat1, const QVector<File> &cat2, quint32 sectors) {
     if (cat2.isEmpty()) return sectors;
     quint32 size = cat2.last().start;

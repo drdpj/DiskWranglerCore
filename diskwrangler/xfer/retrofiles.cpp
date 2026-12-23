@@ -249,7 +249,10 @@ bool openList(const QByteArray &json, DropList *l, QString *err) {
     if (version != 1) { *err = QString("retro-files version %1 is not supported").arg(version); return false; }
     l->fs = o["source"].toObject().value("filesystem").toString();
     l->base = QUrl(o["base"].toString()).toLocalFile();
-    if (l->base.isEmpty() || !QFileInfo(l->base).isDir()) { *err = "the dropped files' folder is missing"; return false; }
+    if (l->base.isEmpty() || !QFileInfo(l->base).isDir()) {
+        *err = "the dropped files' folder is missing";
+        return false;
+    }
     l->canonicalBase = QFileInfo(l->base).canonicalFilePath();
     l->items = o["items"].toArray();
     return true;

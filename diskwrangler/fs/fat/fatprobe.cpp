@@ -87,13 +87,14 @@ static bool byBpb(const fs::ProbeContext &ctx, fs::Candidate *c) {
     if (v > 64ull * 1024 * 1024 || quint8(boot[0]) == 0) return false;
     Found f;
     f.fullSize = qMax(size, v);
-    const char *pc = v == 368640 ? "360K" : v == 737280 ? "720K" : v == 1228800 ? "1.2M" : v == 1474560 ? "1.44M" : nullptr;
+    const char *pc = v == 368640 ? "360K" : v == 737280 ? "720K" : v == 1228800 ? "1.2M" : v == 1474560 ? "1.44M"
+                                                                                                        : nullptr;
     c->name = pc ? "PC FAT" : "FAT";
     c->description = pc ? QString("PC %1 FAT floppy").arg(pc) : QString("FAT12/16 volume (%1)").arg(sizeText(v));
     // PC floppies are always stored interleaved, so they have no side order to detect or change
     if (size < v)
-        f.notes << QString("the image file is %1 bytes shorter than the volume; it will be padded with zeros when saved")
-                       .arg(v - size);
+        f.notes << QString("the image file is %1 bytes shorter than the volume; "
+                           "it will be padded with zeros when saved").arg(v - size);
     c->evidence << "a boot sector with a BPB";
     c->notes = f.notes;
     c->data = f;
@@ -109,7 +110,8 @@ static bool byPcSize(const fs::ProbeContext &ctx, fs::Candidate *c) {
     for (const Std &s : stds) {
         if (size != s.size) continue;
         const QByteArray fat = ctx.stored(512, 3);
-        if (quint8(fat[0]) != Volume::standard(s.fmt).media || quint8(fat[1]) != 0xFF || quint8(fat[2]) != 0xFF) continue;
+        const quint8 media = Volume::standard(s.fmt).media;
+        if (quint8(fat[0]) != media || quint8(fat[1]) != 0xFF || quint8(fat[2]) != 0xFF) continue;
         Found f;
         f.format = s.fmt;
         f.fromTable = true;

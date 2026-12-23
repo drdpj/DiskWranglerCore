@@ -376,29 +376,35 @@ int main(int argc, char **argv) {
                 CHECK(QFile::link(d + "/" + to, link), kind + ": a link to " + to);
                 const QStringList cmd = kind == "new"       ? QStringList{"new", link, "--format=pc720"}
                                         : kind == "convert" ? QStringList{"convert", img, link, "--container=imd"}
-                                                            : QStringList{"get", img, "HELLO.TXT", d + "/links/" + to, "--manifest=" + link};
+                                                            : QStringList{"get", img, "HELLO.TXT", d + "/links/" + to,
+                                                                          "--manifest=" + link};
                 for (const QStringList &more : {QStringList(), QStringList{"--dry-run"}}) {
                     r = dwcli(cmd + more);
-                    CHECK(r.exit == 5 && QFileInfo(link).symLinkTarget() == d + "/" + to && !QFileInfo::exists(d + "/nowhere"),
+                    CHECK(r.exit == 5 && QFileInfo(link).symLinkTarget() == d + "/" + to &&
+                              !QFileInfo::exists(d + "/nowhere"),
                           "without --replace: exit 5, nothing written: " + QString(r.err));
                 }
                 r = dwcli(cmd + QStringList{"--dry-run", "--replace"});
-                CHECK(r.exit == 0 && QFileInfo(link).isSymLink() && !QFileInfo::exists(d + "/nowhere"), "a dry run leaves the link");
+                CHECK(r.exit == 0 && QFileInfo(link).isSymLink() && !QFileInfo::exists(d + "/nowhere"),
+                      "a dry run leaves the link");
                 r = dwcli(cmd + QStringList{"--replace"});
                 CHECK(r.exit == 0 && !QFileInfo(link).isSymLink() && QFileInfo(link).size() > 0,
                       "--replace: the link is now the file: " + QString(r.err));
-                CHECK(!QFileInfo::exists(d + "/nowhere") && slurp(d + "/linked") == "the file linked to", "nothing written where it pointed");
+                CHECK(!QFileInfo::exists(d + "/nowhere") && slurp(d + "/linked") == "the file linked to",
+                      "nothing written where it pointed");
                 QFile::remove(d + "/nowhere");             // (each kind by itself, whatever the one before did)
                 spit(d + "/linked", "the file linked to");
             }
         }
         const QString self = d + "/links/self";
-        CHECK(QFile::link(img, self) && dwcli({"convert", img, self, "--container=imd", "--replace"}).exit == 2 && QFileInfo(self).isSymLink(),
+        CHECK(QFile::link(img, self) &&
+                  dwcli({"convert", img, self, "--container=imd", "--replace"}).exit == 2 && QFileInfo(self).isSymLink(),
               "convert onto a link to the image itself: refused as before");
         const QString folder = d + "/links/folder";
         CHECK(QDir().mkpath(d + "/afolder") && QFile::link(d + "/afolder", folder), "a link to a folder");
         r = dwcli({"get", img, "HELLO.TXT", d + "/links/f", "--manifest=" + folder, "--replace"});
-        CHECK(r.exit == 0 && !QFileInfo(folder).isSymLink() && QFileInfo(folder).isFile() && QDir(d + "/afolder").isEmpty(),
+        CHECK(r.exit == 0 && !QFileInfo(folder).isSymLink() && QFileInfo(folder).isFile() &&
+                  QDir(d + "/afolder").isEmpty(),
               "get --manifest --replace: a link to a folder is replaced too");
         QFile linked(d + "/linked");
         CHECK(linked.open(QIODevice::ReadOnly) && linked.readAll() == "the file linked to" &&

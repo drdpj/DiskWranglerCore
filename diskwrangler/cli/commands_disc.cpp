@@ -234,7 +234,10 @@ bool cmdConvert(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     }
     const QString out = pos[0];
     if (QFileInfo::exists(out) && QFileInfo(out).canonicalFilePath() == QFileInfo(c.imagePath).canonicalFilePath()) { c.fail(ExitUsage, "OUT is the image itself"); return false; }
-    if (hostNameTaken(out) && !p.has("replace")) { c.fail(ExitConflict, QString("%1 exists: use --replace").arg(out), out); return false; }
+    if (hostNameTaken(out) && !p.has("replace")) {
+        c.fail(ExitConflict, QString("%1 exists: use --replace").arg(out), out);
+        return false;
+    }
     // a symbolic link is replaced by the file, as get does: written to it, the image would go where it points
     const bool link = QFileInfo(out).isSymLink();
     const QString target = c.g.dryRun || link ? tempBeside(out, "dwconv") : out;

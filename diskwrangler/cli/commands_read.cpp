@@ -126,8 +126,8 @@ void infoFormatOrSides(const QJsonObject &app) {
     }
 }
 
-// cpmdw reports its own confidence and the reason for it; acorndw's reading is the chosen candidate's tier. notes: those
-// already shown.
+// cpmdw reports its own confidence and the reason for it; acorndw's reading is the chosen candidate's tier. notes:
+// those already shown.
 void infoReading(Ctx &c, const QJsonObject &app, const QJsonObject &chosen, const QStringList &notes) {
     const bool own = app.contains("confidence");
     const QString confidence = own ? app["confidence"].toString() : chosen["tier"].toString();
