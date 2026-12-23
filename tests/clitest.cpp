@@ -133,6 +133,11 @@ public:
         return true;
     }
     fs::Disc &disc() override { return d; }
+    // the image as it is, whatever the container asked for
+    bool convertTo(const QString &out, const cli::ConvertOptions &, QJsonObject *, QString *err, int *exit) override {
+        *exit = cli::ExitSave;
+        return c.saveAs(out, device::Kind::Raw, err, {});
+    }
     bool save(bool backup, QString *err) override { return d.commit([&] { device::Container::SaveOptions o; o.backup = backup; return o; }(), err); }
     QString volumeNote(int) const override { return mode == "recsize" ? QString("detected - see info") : QString(); }
     QString readOnlyWhy() const override { return mode == "whole" || mode == "cpm" ? QString("the whole image says so; use --thing") : QString(); }
@@ -363,6 +368,38 @@ int main(int argc, char **argv) {
             CHECK(r.exit == 0 && !QFileInfo(link).isSymLink() && got.open(QIODevice::ReadOnly) &&
                       got.readAll() == "hello again\r\n", "get --replace: the link to " + to + " is now the file");
         }
+        // new, convert and get --manifest onto such a link: the same (deliberate change 28)
+        const QStringList kinds = {"new", "convert", "manifest"};
+        for (const QString &kind : kinds) {
+            for (const QString &to : {QString("linked"), QString("nowhere")}) {
+                const QString link = d + "/links/" + kind + "-" + to;
+                CHECK(QFile::link(d + "/" + to, link), kind + ": a link to " + to);
+                const QStringList cmd = kind == "new"       ? QStringList{"new", link, "--format=pc720"}
+                                        : kind == "convert" ? QStringList{"convert", img, link, "--container=imd"}
+                                                            : QStringList{"get", img, "HELLO.TXT", d + "/links/" + to, "--manifest=" + link};
+                for (const QStringList &more : {QStringList(), QStringList{"--dry-run"}}) {
+                    r = dwcli(cmd + more);
+                    CHECK(r.exit == 5 && QFileInfo(link).symLinkTarget() == d + "/" + to && !QFileInfo::exists(d + "/nowhere"),
+                          "without --replace: exit 5, nothing written: " + QString(r.err));
+                }
+                r = dwcli(cmd + QStringList{"--dry-run", "--replace"});
+                CHECK(r.exit == 0 && QFileInfo(link).isSymLink() && !QFileInfo::exists(d + "/nowhere"), "a dry run leaves the link");
+                r = dwcli(cmd + QStringList{"--replace"});
+                CHECK(r.exit == 0 && !QFileInfo(link).isSymLink() && QFileInfo(link).size() > 0,
+                      "--replace: the link is now the file: " + QString(r.err));
+                CHECK(!QFileInfo::exists(d + "/nowhere") && slurp(d + "/linked") == "the file linked to", "nothing written where it pointed");
+                QFile::remove(d + "/nowhere");             // (each kind by itself, whatever the one before did)
+                spit(d + "/linked", "the file linked to");
+            }
+        }
+        const QString self = d + "/links/self";
+        CHECK(QFile::link(img, self) && dwcli({"convert", img, self, "--container=imd", "--replace"}).exit == 2 && QFileInfo(self).isSymLink(),
+              "convert onto a link to the image itself: refused as before");
+        const QString folder = d + "/links/folder";
+        CHECK(QDir().mkpath(d + "/afolder") && QFile::link(d + "/afolder", folder), "a link to a folder");
+        r = dwcli({"get", img, "HELLO.TXT", d + "/links/f", "--manifest=" + folder, "--replace"});
+        CHECK(r.exit == 0 && !QFileInfo(folder).isSymLink() && QFileInfo(folder).isFile() && QDir(d + "/afolder").isEmpty(),
+              "get --manifest --replace: a link to a folder is replaced too");
         QFile linked(d + "/linked");
         CHECK(linked.open(QIODevice::ReadOnly) && linked.readAll() == "the file linked to" &&
                   !QFileInfo::exists(d + "/nowhere"), "nothing written where the links pointed");

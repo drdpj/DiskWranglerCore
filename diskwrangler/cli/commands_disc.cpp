@@ -27,6 +27,7 @@
 
 #include <diskwrangler/cli/output.h>
 #include <diskwrangler/fs/usage.h>
+#include <diskwrangler/xfer/hostname.h>
 
 namespace dw {
 namespace cli {
@@ -135,7 +136,7 @@ bool cmdNew(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     if (!n.track0.isEmpty() && n.track0 != "own" && n.track0 != "padded") { c.fail(ExitUsage, "--track0 is own or padded"); return false; }
     if (!n.sides.isEmpty() && n.sides != "interleaved" && n.sides != "sequential") { c.fail(ExitUsage, "--sides for new is interleaved or sequential"); return false; }
     const QString file = pos[0];
-    if (QFileInfo::exists(file) && !p.has("replace")) { c.fail(ExitConflict, QString("%1 exists: use --replace").arg(file), file); return false; }
+    if (hostNameTaken(file) && !p.has("replace")) { c.fail(ExitConflict, QString("%1 exists: use --replace").arg(file), file); return false; }
     const QString tmp = tempBeside(file, "dwnew");
     QString err;
     int code = ExitFailed;
@@ -151,9 +152,10 @@ bool cmdNew(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     out.image.reset();
     if (!rep.ok()) { QFile::remove(tmp); c.fail(ExitCheck, "the new image fails its check: " + rep.errors.join("; ")); return false; }
     if (c.g.dryRun) QFile::remove(tmp);
-    else {
-        if (QFileInfo::exists(file)) QFile::remove(file);
-        if (!QFile::rename(tmp, file)) { QFile::remove(tmp); c.fail(ExitSave, QString("cannot write %1").arg(file), file); return false; }
+    else if (!moveOnto(tmp, file)) {
+        QFile::remove(tmp);
+        c.fail(ExitSave, QString("cannot write %1").arg(file), file);
+        return false;
     }
     Change ch;
     ch.op = "new"; ch.vol = QString(); ch.path = file; ch.note = format;
@@ -192,12 +194,19 @@ bool cmdConvert(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     }
     const QString out = pos[0];
     if (QFileInfo::exists(out) && QFileInfo(out).canonicalFilePath() == QFileInfo(c.imagePath).canonicalFilePath()) { c.fail(ExitUsage, "OUT is the image itself"); return false; }
-    if (QFileInfo::exists(out) && !p.has("replace")) { c.fail(ExitConflict, QString("%1 exists: use --replace").arg(out), out); return false; }
-    const QString target = c.g.dryRun ? tempBeside(out, "dwconv") : out;
+    if (hostNameTaken(out) && !p.has("replace")) { c.fail(ExitConflict, QString("%1 exists: use --replace").arg(out), out); return false; }
+    // a symbolic link is replaced by the file, as get does: written to it, the image would go where it points
+    const bool link = QFileInfo(out).isSymLink();
+    const QString target = c.g.dryRun || link ? tempBeside(out, "dwconv") : out;
     Result r;
     const bool ok = c.img->convertTo(target, o, &r, &err, &code);
-    if (c.g.dryRun) QFile::remove(target);
+    if (target != out && (c.g.dryRun || !ok)) QFile::remove(target);
     if (!ok) { c.fail(code, err); return false; }
+    if (link && !c.g.dryRun && !moveOnto(target, out)) {
+        QFile::remove(target);
+        c.fail(ExitSave, QString("cannot write %1").arg(out), out);
+        return false;
+    }
     r["out"] = out;
     *res = r;
     c.changes.append(Change{"convert", QString(), out, c.imagePath, o.container}.json());

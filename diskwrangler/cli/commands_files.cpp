@@ -191,8 +191,7 @@ bool makeEmptyDirs(Ctx &c, const StagedFiles &s) {
 bool moveIntoPlace(Ctx &c, const StagedFiles &s, const QString &file) {
     const QString dest = s.destination(file);
     QDir().mkpath(QFileInfo(dest).absolutePath());
-    if (hostNameTaken(dest)) QFile::remove(dest);
-    if (QFile::rename(s.staged(file), dest)) return true;
+    if (moveOnto(s.staged(file), dest)) return true;
     c.fail(ExitFailed, QString("cannot write %1").arg(dest));
     return false;
 }
@@ -232,12 +231,15 @@ bool manifestAllowed(Ctx &c, const Parsed &p) {
     return false;
 }
 
-// --manifest: the files written, as a retro-files document.
+// --manifest: the files written, as a retro-files document. A symbolic link of that name is replaced by it, not written
+// through; but for one in /dev, which is the system's (--manifest=/dev/stdout).
 bool writeManifest(Ctx &c, const VolRef &r, const StagedFiles &s, const QString &file) {
     QJsonArray kept;
     for (const QJsonValue &ji : s.jsonItems)
         if (!s.skipped.contains(ji.toObject().value("path").toString())) kept.append(ji);
     const QByteArray doc = xfer::makeJson(kept, s.hostDir, c.imagePath, r.v->fsId(), c.app.program.name);
+    const QFileInfo there(file);
+    if (there.isSymLink() && there.absolutePath() != "/dev") QFile::remove(file);
     QFile f(file);
     if (f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(doc) == doc.size()) return true;
     c.fail(ExitFailed, QString("cannot write %1: %2").arg(file, f.errorString()));

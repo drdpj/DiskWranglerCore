@@ -52,4 +52,11 @@ inline void clearBrokenLink(const QString &path) {
     if (!QFileInfo::exists(path) && hostNameTaken(path)) QFile::remove(path);
 }
 
+// Moves the file `from` to `to`, in the place of whatever has that name; a symbolic link goes itself, what it points at
+// stays.
+inline bool moveOnto(const QString &from, const QString &to) {
+    if (hostNameTaken(to)) QFile::remove(to);
+    return QFile::rename(from, to);
+}
+
 } // namespace dw
