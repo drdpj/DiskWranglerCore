@@ -356,75 +356,8 @@ DiscMapWindow::DiscMapWindow(QWidget *parent, const QString &title) : QWidget(pa
     setWindowTitle(title);
     auto *v = new QVBoxLayout(this);
     auto *split = new QSplitter(Qt::Horizontal);
-    auto *left = new QWidget;
-    auto *lv = new QVBoxLayout(left);
-    lv->setContentsMargins(0, 0, 0, 0);
-    m_notes = new QLabel;
-    m_notes->setWordWrap(true);
-    m_notes->hide();
-    lv->addWidget(m_notes);
-    m_grid = new DiscMapGrid;
-    m_scroll = new QScrollArea;
-    m_scroll->setWidget(m_grid);
-    m_scroll->setWidgetResizable(true);
-    m_runsList = new QTreeWidget;
-    m_runsList->setRootIsDecorated(false);
-    m_runsList->setUniformRowHeights(true);
-    m_runsList->setAllColumnsShowFocus(true);
-    m_runsList->setHeaderLabels({"Sectors", "Count", "What", "Numbers", "Owner"});
-    m_runsList->header()->setStretchLastSection(true);
-    m_runsList->hide();
-    auto *vsplit = m_vsplit = new QSplitter(Qt::Vertical);
-    vsplit->addWidget(m_scroll);
-    vsplit->addWidget(m_runsList);
-    vsplit->setStretchFactor(0, 3);
-    vsplit->setStretchFactor(1, 2);
-    vsplit->setChildrenCollapsible(false);
-    lv->addWidget(vsplit, 1);
-    connect(m_runsList, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *it) {
-        if (!it) return;
-        const int r = it->data(0, Qt::UserRole).toInt();
-        if (r < 0 || r >= m_runs.size()) return;
-        const int cell = m_runs[r].first;
-        if (m_grid->current() != cell) {
-            showCell(cell);
-            const QRect rc = m_grid->rectOf(cell);
-            if (rc.isValid()) m_scroll->ensureVisible(rc.center().x(), rc.center().y(), rc.width(), rc.height());
-        }
-    });
-    m_legend = new QLabel;
-    m_legend->setWordWrap(true);
-    m_legend->setTextFormat(Qt::RichText);
-    lv->addWidget(m_legend);
-    split->addWidget(left);
-
-    auto *right = new QWidget;
-    auto *rv = new QVBoxLayout(right);
-    rv->setContentsMargins(0, 0, 0, 0);
-    m_info = new QLabel;
-    m_info->setWordWrap(true);
-    m_info->setTextFormat(Qt::RichText);
-    m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    rv->addWidget(m_info);
-    m_undelete = new QPushButton("Undelete...");
-    m_undelete->setToolTip("Restore this deleted file, if every sector it needs is still free");
-    m_undelete->hide();
-    auto *uh = new QHBoxLayout;
-    uh->addWidget(m_undelete);
-    uh->addStretch(1);
-    rv->addLayout(uh);
-    connect(m_undelete, &QPushButton::clicked, this, &DiscMapWindow::requestUndelete);
-    m_hex = new QPlainTextEdit;
-    m_hex->setReadOnly(true);
-    m_hex->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_hex->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    const QFontMetrics hm(m_hex->font());
-    const int hexWidth = hm.horizontalAdvance(QString(74, '0')) + m_hex->verticalScrollBar()->sizeHint().width() + 16;
-    m_hex->setMinimumWidth(hexWidth);
-    right->setMaximumWidth(hexWidth + 40);
-    rv->addWidget(m_hex, 1);
-    split->addWidget(right);
+    split->addWidget(makeMapSide());
+    split->addWidget(makeSectorSide());
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 0);
     split->setChildrenCollapsible(false);
@@ -440,13 +373,90 @@ DiscMapWindow::DiscMapWindow(QWidget *parent, const QString &title) : QWidget(pa
     connect(m_clear, &QPushButton::clicked, this, &DiscMapWindow::clearRequested);
     connect(close, &QPushButton::clicked, this, &QWidget::close);
     connect(m_grid, &DiscMapGrid::ownerClicked, this, &DiscMapWindow::ownerClicked);
-    connect(m_grid, &DiscMapGrid::cellClicked, this, [this](int cell) {
-        showCell(cell);
-        const QRect r = m_grid->rectOf(cell);
-        if (r.isValid()) m_scroll->ensureVisible(r.center().x(), r.center().y(), r.width(), r.height());
-    });
+    connect(m_grid, &DiscMapGrid::cellClicked, this, &DiscMapWindow::showCellInView);
     showCell(-1);
     resize(1100, 640);
+}
+
+// The left side: the notes, the map, the list of runs (shown when asked for) and the legend.
+QWidget *DiscMapWindow::makeMapSide() {
+    auto *left = new QWidget;
+    auto *v = new QVBoxLayout(left);
+    v->setContentsMargins(0, 0, 0, 0);
+    m_notes = new QLabel;
+    m_notes->setWordWrap(true);
+    m_notes->hide();
+    v->addWidget(m_notes);
+    m_grid = new DiscMapGrid;
+    m_scroll = new QScrollArea;
+    m_scroll->setWidget(m_grid);
+    m_scroll->setWidgetResizable(true);
+    makeRunsList();
+    m_vsplit = new QSplitter(Qt::Vertical);
+    m_vsplit->addWidget(m_scroll);
+    m_vsplit->addWidget(m_runsList);
+    m_vsplit->setStretchFactor(0, 3);
+    m_vsplit->setStretchFactor(1, 2);
+    m_vsplit->setChildrenCollapsible(false);
+    v->addWidget(m_vsplit, 1);
+    m_legend = new QLabel;
+    m_legend->setWordWrap(true);
+    m_legend->setTextFormat(Qt::RichText);
+    v->addWidget(m_legend);
+    return left;
+}
+
+void DiscMapWindow::makeRunsList() {
+    m_runsList = new QTreeWidget;
+    m_runsList->setRootIsDecorated(false);
+    m_runsList->setUniformRowHeights(true);
+    m_runsList->setAllColumnsShowFocus(true);
+    m_runsList->setHeaderLabels({"Sectors", "Count", "What", "Numbers", "Owner"});
+    m_runsList->header()->setStretchLastSection(true);
+    m_runsList->hide();
+    connect(m_runsList, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *it) {
+        if (!it) return;
+        const int r = it->data(0, Qt::UserRole).toInt();
+        if (r < 0 || r >= m_runs.size()) return;
+        if (m_grid->current() != m_runs[r].first) showCellInView(m_runs[r].first);
+    });
+}
+
+// The right side: what the chosen sector is, Undelete for a deleted file's, and its bytes.
+QWidget *DiscMapWindow::makeSectorSide() {
+    auto *right = new QWidget;
+    auto *v = new QVBoxLayout(right);
+    v->setContentsMargins(0, 0, 0, 0);
+    m_info = new QLabel;
+    m_info->setWordWrap(true);
+    m_info->setTextFormat(Qt::RichText);
+    m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    v->addWidget(m_info);
+    m_undelete = new QPushButton("Undelete...");
+    m_undelete->setToolTip("Restore this deleted file, if every sector it needs is still free");
+    m_undelete->hide();
+    auto *row = new QHBoxLayout;
+    row->addWidget(m_undelete);
+    row->addStretch(1);
+    v->addLayout(row);
+    connect(m_undelete, &QPushButton::clicked, this, &DiscMapWindow::requestUndelete);
+    m_hex = new QPlainTextEdit;
+    m_hex->setReadOnly(true);
+    m_hex->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_hex->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    const QFontMetrics hm(m_hex->font());
+    const int hexWidth = hm.horizontalAdvance(QString(74, '0')) + m_hex->verticalScrollBar()->sizeHint().width() + 16;
+    m_hex->setMinimumWidth(hexWidth);
+    right->setMaximumWidth(hexWidth + 40);
+    v->addWidget(m_hex, 1);
+    return right;
+}
+
+void DiscMapWindow::showCellInView(int cell) {
+    showCell(cell);
+    const QRect r = m_grid->rectOf(cell);
+    if (r.isValid()) m_scroll->ensureVisible(r.center().x(), r.center().y(), r.width(), r.height());
 }
 
 void DiscMapWindow::setClearEnabled(bool on) { m_clear->setEnabled(on); }

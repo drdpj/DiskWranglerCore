@@ -135,6 +135,10 @@ signals:
     void undeleteRequested(int owner);       // a deleted file's owner (fs::UsageOwner::deleted)
 
 private:
+    QWidget *makeMapSide();
+    void makeRunsList();
+    QWidget *makeSectorSide();
+    void showCellInView(int cell);           // showCell, the map scrolled to it
     QString describeCell(int cell) const;
     QPushButton *m_undelete = nullptr;
     int m_undeleteOwner = -1;
