@@ -36,7 +36,7 @@ disc it came from". This format fills that gap:
   narrowing addresses) and drops the rest knowingly, rather than guessing from a bare file.
 * **Nothing breaks for other programs.** The same drag also carries ordinary files, so Explorer, file
   managers and editors work as they always did.
-* **One format for many tools.** Attributes are grouped by filesystem (`acorn`, `fat`, `cpm`), so a
+* **One format for many tools.** Attributes are grouped by filesystem (`acorn`, `fat`, `cpm`, `flex`...), so a
   tool for a new kind of disc only has to add its own group and read the ones it understands.
 * **Open and self-describing.** A small, versioned JSON document that anyone can implement or inspect
   without this program's source.
@@ -68,21 +68,21 @@ keep references to them.
 
 ### On the clipboard
 
-Copy and paste use the same formats. Both Wranglers' Edit > Copy put on the clipboard exactly what a drag of the
+Copy and paste use the same formats. The Disk Wranglers' Edit > Copy puts on the clipboard exactly what a drag of the
 selection offers, plus GNOME's `x-special/gnome-copied-files` (`copy`, then one `file://` URL per line), which
 GNOME Files pastes. The files are written to the base folder only when a receiver first asks for them, and are
 kept until the sender exits, as for a drag; a sender clears the clipboard when it exits if it still owns it. A
-receiver that pastes takes the JSON if it is there, else the URLs, exactly as for a drop. Both Wranglers paste
+receiver that pastes takes the JSON if it is there, else the URLs, exactly as for a drop. The Disk Wranglers paste
 from a file manager's copy too (`text/uri-list`, or GNOME's list).
 
 ### On each platform
 
 * **Windows:** the format is the registered clipboard format named exactly `application/x-retro-files+json`
   (`RegisterClipboardFormatW`), delivered as `TYMED_HGLOBAL` containing the UTF-8 JSON bytes, no terminator
-  required. This is what Qt 5 does for a custom MIME type, so a Qt receiver just asks for the MIME type.
+  required. This is what Qt does for a custom MIME type, so a Qt receiver just asks for the MIME type.
 * **Linux / BSD (X11, Wayland):** the MIME type itself, UTF-8 bytes.
 * **macOS:** not tested. The pasteboard identifies data by Uniform Type Identifier (UTI), not MIME type, so this
-  format will need a declared UTI there. Qt 5 makes one up from the MIME type for its own use; a non-Qt receiver
+  format will need a declared UTI there. Qt makes one up from the MIME type for its own use; a non-Qt receiver
   would have to know it. To be settled when it is tested on a Mac.
 
 ## The JSON document
@@ -120,7 +120,7 @@ The same for two files dragged from a DFS disc (`"filesystem": "dfs"`). They hav
 | `format` | yes | always `"retro-files"` |
 | `version` | yes | `1`. A receiver that finds a higher number should ignore the JSON and use the plain files. Version 1 receivers ignore keys they don't know, so new optional keys don't need a new version. |
 | `generator` | no | the sending program, for information |
-| `source.filesystem` | yes | the filesystem the items came from: `"adfs"`, `"dfs"`, `"fat"` (PC and Acorn DOS Plus), `"cpm"` (CP/M Disk Wrangler), `"flex"` and `"uniflex"` (FLEX Disk Wrangler), or another short lower-case name. A receiver uses it to interpret `name` and to decide how to convert. |
+| `source.filesystem` | yes | the filesystem the items came from: `"adfs"` (RISC OS's D, E and F floppies too), `"dfs"` (Acorn Atom discs too), `"fat"` (PC and Acorn DOS Plus), `"cfs"` (a BBC Micro or Electron tape; Acorn Disk Wrangler's own drags and copies say `"fat"` for one up to 1.12.0, a mistake), `"cpm"` (CP/M Disk Wrangler; Torch CP/N discs too), `"flex"` and `"uniflex"` (FLEX Disk Wrangler), or another short lower-case name. A receiver uses it to interpret `name` and to decide how to convert. |
 | `source.image` | no | file name of the disc image, for information |
 | `base` | yes | `file:` URL of the base folder. Item paths are relative to it. |
 | `items` | yes | every file and directory in the drag, **parents before their contents** |
@@ -141,7 +141,7 @@ Each item:
 `name` is the name as the source filesystem knows it, the one that tells the item apart from the others
 beside it.
 
-* **`adfs`, `fat`, `cpm`:** the leaf name (`"Elite"`, `"README.TXT"`). The directory it is in is given by the
+* **`adfs`, `fat`, `cpm`, `flex`, `uniflex`, `cfs`:** the leaf name (`"Elite"`, `"README.TXT"`). The directory it is in is given by the
   item's parent in `items`.
 * **`dfs`:** always `D.NAME`: the directory character, a dot, then the name (`"$.BOOT"`, `"A.BOOT"`), the way
   DFS and `.inf` files write it. The directory letter is part of a DFS file's identity: `$.BOOT` and `A.BOOT`
@@ -174,8 +174,8 @@ Acorn Disk Wrangler writes `BOOT` for `$.BOOT` and `A.BOOT` for `A.BOOT`, matchi
 
 ### `acorn` - Acorn file attributes (ADFS, DFS)
 
-The attributes every Acorn filesystem has in common. **Both ADFS and DFS files carry `load` and `exec`**, and a
-sender whose source is either of them must give both for every file.
+The attributes every Acorn filesystem has in common, tapes included. **ADFS, DFS and tape files carry `load` and
+`exec`**, and a sender whose source is one of them must give both for every file.
 
 | Key | Meaning |
 |---|---|
@@ -403,3 +403,4 @@ here.
 * National variants of ASCII (CP/M Disk Wrangler, 2026): `name` stays the disc's bytes; clarified above, no
   change of version was needed.
 * The `uef` namespace (Acorn Disk Wrangler's tapes, 2026); no change of version was needed.
+* The `atom` namespace (Acorn Atom discs, December 2026); no change of version was needed.

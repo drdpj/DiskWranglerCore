@@ -2,7 +2,7 @@
 
 `acorndw` (Acorn Disk Wrangler), `cpmdw` (CP/M Disk Wrangler) and `flexdw` (FLEX Disk Wrangler) are console programs built from the same code as the
 graphical ones: the same detection, the same filesystem classes, the same checked save. Everything they do is the
-`dw::cli` layer of DiskWranglerCore (`diskwrangler/cli/`, QtCore only: no display is needed); the two programs differ
+`dw::cli` layer of DiskWranglerCore (`diskwrangler/cli/`, QtCore only: no display is needed); the programs differ
 only in their `Backend` (how an image is opened, how a blank one is made, how host files become items and back).
 
 ```
@@ -30,7 +30,7 @@ it names no option the program doesn't take. A new option or command fails that 
 | `--backup` | Keep the old file as `NAME.bak` when saving |
 | `-q`, `--quiet` | No output on success |
 | `--sides=auto\|interleaved\|sequential` | `acorndw`: the side order of a double-sided image |
-| `-f NAME`, `--format=NAME` | `cpmdw`: a library diskdef; on `new`, the format to make |
+| `-f NAME`, `--format=NAME` | On `new`, the format to make; `cpmdw` also takes it with any command, a library format to read the disc as |
 | `--diskdefs=FILE` | `cpmdw`: more diskdefs (repeatable); a definition in them that is skipped is a warning, with the reason |
 | `--charset=NAME` | `cpmdw`: the character set for names and text |
 | `--version`, `-h`, `--help` | |
@@ -38,11 +38,12 @@ it names no option the program doesn't take. A new option or command fails that 
 ## Commands
 
 An image and a path are separate arguments, never `image:path` (the colon clashes with Windows drive letters and ADFS
-`:0`). Paths are written as in the program's GUI: `$.Games.Elite` or `Games.Elite` on ADFS (a dot separates the
+`:0`). Paths are written as in the program's window: `$.Games.Elite` or `Games.Elite` on ADFS (a dot separates the
 levels, and `/` is an ordinary character in an ADFS name), `A.PROG` on DFS (an Atom disc: below), `/GAMES/ELITE.COM` (either slash) on FAT,
 `0:FILE.TXT` or `FILE.TXT` (user 0) on CP/M. On CP/M `3:` is a user area, `*:FILE.TXT` is that name in every user area,
-`*:` every user area, and the root (`/` or nothing) is the whole disc. Wildcards `*` and `?` expand in `get`, `rm`,
-`attr`, `ls`.
+`*:` every user area, and the root (`/` or nothing) is the whole disc. On FLEX a path is a name (`GAME.CMD`), on
+UniFLEX `/dir/name` with its case kept, on a tape a name or `#3`, the third file. Wildcards `*` and `?` expand in `get`, `rm`,
+`attr`, `ls` and the source of `copy`.
 
 **Acorn Atom discs (core v1.13.0).** The Atom's default directory is a space, not `$`:
 
@@ -72,9 +73,10 @@ Atom discs and a retro-files manifest keep it in `$`.
 | `mv IMAGE FROM TO` | Rename, or move where the filesystem can |
 | `attr IMAGE PATH... [--set KEY=VALUE]...` | Show or change attributes |
 | `title IMAGE [TEXT]`, `boot IMAGE [OPTION]` | Show or set the disc title (label) and boot option |
-| `new FILE --format=ID [...]` | Make a blank image (`new --list` lists the formats; `--track0=own\|padded`, for a tool that lists it, keeps a single-density track 0 at its own size or pads it to a full track) |
-| `convert IMAGE [OUT]` | Write the image to another container, or change its side order in place (`--track0` as for `new`) |
-| `copy SRC DEST PATH...` | Copy between images (or inside one), mapping names like drag and drop |
+| `new FILE --format=ID [...]` | Make a blank image (`new --list` lists the formats; `--title=TEXT`, `--container=KIND`; `--replace` to put it in the place of a file; `--track0=own\|padded`, for a tool that lists it, keeps a single-density track 0 at its own size or pads it to a full track) |
+| `convert IMAGE OUT [--container=KIND]` | Write the image to OUT in another container: `raw`, `imd`, `dsk` or `edsk` (`--track0` as for `new`, `--to-sides=interleaved\|sequential` for a raw file's side order, `--replace`) |
+| `convert IMAGE --to-sides=ORDER` | Without OUT: change a double-sided raw image's side order, in the image itself |
+| `copy SRC DEST PATH... [--into=DIR] [--to-vol=NAME]` | Copy between images (or inside one), mapping names like drag and drop; `--into` is the directory they go to, `--to-vol` the volume of DEST (`--vol` is SRC's) |
 | `script IMAGE [FILE]` | Run many commands on one image with one save; `-` or no file reads stdin |
 | `map IMAGE [--runs\|--tracks]` | What every sector holds: one line per track, one character per sector, or (a hard disc) one line per run (core v1.7.0; below) |
 | `wipe IMAGE [--fill=BYTE] [--keep-deleted]` | Clear unused space: fill free sectors, erase deleted files' entries (core v1.7.0; below) |
@@ -86,6 +88,10 @@ Options of the transfer commands: `--replace` and `--skip` (what to do when a na
 `sidecars-hostfs`, core v1.9.0: RISC OS HostFS names, `Name,ttt`, instead of `.inf` files), `--atominpc` (`acorndw put`, core v1.6.0: every host file named is an AtomInPC file,
 its 16-byte header - load, exec, length, reserved - read off; a length of 0 is the rest of the file), `--retro=FILE` (a retro-files manifest or JSON, repeatable), `--manifest=FILE`
 (`get` writes one; a FILE already there needs `--replace`, else exit 5 and nothing is written: core v1.15.0; a symbolic link there is replaced, not written through: v1.16.0), `--user-folders=auto|on|off` and `--trim` (`cpmdw get`).
+
+`get` writes the files aside first and moves them into place only when all of them are written: if one can't be (the
+computer's disc is full), the run is exit 1 and what was there is as it was. So is `--manifest`'s file (core v1.17.0). `get`
+to `-` that can't be written is exit 1 too.
 
 A name that clashes within one `put` (after the program's name rules) gets `~1`, `~2`... as in the GUI; the run says so
 in `warnings` and in `renamed`.
@@ -152,7 +158,7 @@ unless `--dry-run`.
 ### Text output
 
 Text output is for people and is not a stable interface: scripts use `--json`. The JSON keeps every existing field
-as it is; the changes below add fields and change only the wording of messages and of CP/M's `why`. Text output is
+as it is from version to version (new ones may be added). Text output is
 plain ASCII and is left out with `-q`.
 
 #### `ls` text layout
@@ -179,7 +185,7 @@ Then one line per entry, with the fields in this order:
   ADFS `L` (locked), `W` (write), `R` (read), `E` (execute only), the order `*INFO` and the `.inf` access string use,
   so a plain file shows `WR` and a locked one `LWR`; a directory shows only `L`. CP/M `R` (read-only), `S` (system),
   `A` (archive); F1-F4 are not shown (see `attr`). DFS `L`. FAT `R` (read-only), `H` (hidden), `S` (system), `A`
-  (archive). The letters come from each attribute's `AttrSpec` (a new one-letter field, not the `sample` width hint),
+  (archive). The letters come from each attribute's `AttrSpec` (`letter`, not the `sample` width hint),
   only for attributes shown as list columns (`column`), in the order the volume lists its attributes, except where a
   volume overrides that order (ADFS lists them R W L E, so it overrides to L W R E; its spec order, and with it JSON's
   `fileAttrSpecs`, stays as it is). The column is as wide as the widest entry or as the filesystem has letters,
@@ -242,13 +248,12 @@ Example of the ADFS layout (illustrative):
 6. **Volumes**: one block per mount: `volume <name>: <label> (<fsId>)`, with `, read-only` and the reason when it
    can't be written; then `title: "<title>"` when it has one; then `<used> used, <free> free, <total> bytes`.
 
-For a layout not in the library, the instruction is: "Save this definition to a file, give it a name, and pass
-`--diskdefs=FILE --format=NAME` with each command that changes the disc." For a library format the instruction is
+For a layout not in the library, the instruction is: "To change this disc, save the definition to a file, give it
+a name, and pass --diskdefs=FILE --format=NAME with each command." For a library format the instruction is
 `--format=NAME`; for a format from a `--diskdefs` file, `--diskdefs=FILE --format=NAME`, because the file is read only
 in runs that name it.
 
-JSON gains, in `info`'s `app` for `cpmdw`: `format.diskdef` (the `toDiskdef()` text, always) and `fromLibrary`
-(bool). Nothing else is added.
+In JSON, `info`'s `app` for `cpmdw` has `format.diskdef` (the `toDiskdef()` text, always) and `fromLibrary` (bool).
 
 #### Read-only messages
 
@@ -324,7 +329,7 @@ A unix-style `get -` can't be combined with `--json`.
 | 4 | check | The disc fails its check, so nothing was written (`check`, or a change to a disc with errors) |
 | 5 | conflict | A name exists (a broken symbolic link counts) and neither `--replace` nor `--skip` was given |
 | 6 | unsupported | The filesystem or container can't do that (a move between FAT directories), or the disc is read-only (TeleDisk, a CP/M format not confirmed): see Read-only messages |
-| 7 | foreign | The disc belongs to the other Wrangler (`info` names it; the program never launches it) |
+| 7 | foreign | The disc belongs to another Wrangler (`info` names it; the program never launches it) |
 | 8 | ambiguous | Two readings are equally likely: say `--fs=ID` |
 | 9 | unrecognised | Nothing recognised the disc (`--fs=ID` tries a reading anyway) |
 | 10 | save | The checked save failed; the original is untouched |

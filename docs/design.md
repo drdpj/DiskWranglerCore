@@ -1,8 +1,27 @@
-# DiskWranglerCore — modular design draft
+# DiskWranglerCore: the design
 
-Nov 6, 2026 · Daniel
+Begun Nov 6, 2026 · Daniel
 
-> This copy in DiskWranglerCore (`docs/design.md`) is now the canonical design. It began as a Claude doc; later changes are made here. See the "Amendments" sections at the end for what changed in each step.
+> **How to read this.** It is two things. The sections from "Summary" to "Open questions" are the design **as it was
+> planned**, before any of it was built: they say why the core is shaped as it is, and are kept as written, their code
+> sketches and "today" included. Two of them, "Disc map" and "Undelete", were written later and describe what is there
+> now. The "Amendments" sections after them say what was **built differently**, step by step and then version by version;
+> where they disagree with the plan, they are right. To write a program on the core, read [guide.md](guide.md); for what
+> each class does, its header.
+>
+> **The plan's names against the real ones:**
+>
+> | In the plan | As built |
+> | --- | --- |
+> | `wcore/device`, `wcore/fs`, `wcore/xfer`, `wcore/text` | `diskwrangler/device/`, `fs/`, `xfer/`, `text/` |
+> | `wcore/detect`, `FsFactory` | `diskwrangler/fs/detection.h`, `Probe` |
+> | `wui`, `DropTree` | `diskwrangler/ui/`, `VolumePane` |
+> | `wapp`, `dw::runApp(AppInfo)` | `diskwrangler/app/`, `ui/startup.h` |
+> | `wcli` | `diskwrangler/cli/` |
+> | a class for each container; `Mapping` | one `Container` with a `Kind`; `SideOrder` under a `Linear` |
+> | `Volume::actions()`, `ImportPrompt` | the window kit's hooks |
+> | `device/flux`, `Charset`, a viewer pack | not built |
+> | (not planned) | `diskwrangler/tape/`, `fs/usage.h`, undelete |
 
 ## Summary
 
@@ -16,7 +35,7 @@ The split works. A shared **DiskWranglerCore** library can hold the disc-image c
 
 The repo plan from earlier stands: a separate `DiskWranglerCore` repo, used by each app as a git submodule pinned to a tag. The core ships a `.pri` file for qmake (Qt 5) and a `CMakeLists.txt` (Qt 6). Migration is six patch series, lowest risk first; the main window moves last.
 
-## What exists today
+## What exists today (November 2026, before the split)
 
 About a third of each app is already the same code kept in step by hand; the rest splits into a reusable skeleton with filesystem logic wired straight in. Checked against AcornDiskWrangler `00ad2ed` and CPMDiskWrangler `311b04e`.
 
@@ -87,7 +106,7 @@ Decided: every name an outsider sees is unique, searchable and tied to the Disk 
 
 ![DiskWranglerCore layers: 3 apps, 4 core layers, optional modules](layers.svg)
 
-*DiskWranglerCore layers: 3 apps, 4 core layers, optional modules.*
+*DiskWranglerCore layers: 3 apps, the core's layers, optional modules (as built).*
 
 Apps only add plug-ins and pick the optional modules they need (Acorn: DFS and FAT); everything from the window down to the image file is shared, and the highlighted filesystem layer is the contract a new app writes against.
 
@@ -314,7 +333,8 @@ restores it; one that keeps nothing says why.
   each pane lists the deleted files after the files of their directory, greyed and in italics, "(deleted)" after the
   name, the tooltip saying whether it can be undeleted; such a row is no file: `PaneRow::deleted`), `Act::Undelete`
   (one deleted row: `UndeleteDialog`, in `ui/discmap.h`, asks what was lost; one that can't be restored says why), and
-  the map window's Undelete... button beside a deleted file's sector. The map's outline of the sector shown is a
+  the map window's Undelete... button beside a deleted file's sector. Extract takes one deleted file chosen by
+  itself (core v1.14.0): `exportDeleted` undeletes it in a transaction that is always rolled back and reads it. The map's outline of the sector shown is a
   black ring with a white one inside, so it shows on every kind's colour in a light theme or a dark one.
 
 ## Detection, transfer and viewers
@@ -505,7 +525,7 @@ All six filesystems fit the interface. None needs a special case in the core; th
 | DOS Plus / FAT12/16 | `Linear::slice` of an ADFS file, or the whole disc | real directories, 8.3 | R H S A, date | label | Mount depends on ADFS: its range must not move while mounted (already true); `lostClusters` goes in the `Report` |
 | CP/M 2.2 / 3 / P2DOS / ZSDOS | `Physical` + `CpmMapping` (skew, side order, offset) | user areas as `Namespace`, 8.3 | R/O SYS ARC F1-F4, created / updated / accessed | label (when allowed) | Format is a guess the user may change: `formatEditor` + re-mount; size inexact on 2.2 (`sizeExact`); national characters via `NameRules` |
 | Torch CP/N | `Physical`, fixed 2 x 80 x 10 x 256 | user areas, 8.3 | as CP/M | none | Today a mode inside `Cpm::Volume` (`torch*` methods): split out into its own volume, sharing CP/M's name rules and attribute specs |
-| FLEX (paper only) | `Physical` addressed by (track, sector ID) through `indexOfId` | flat, 8.3 | write, delete, read and catalog protect; random-file flag; date | label, volume number | Linked 252-byte data sectors and a free chain (FLEX's own business); track 0 often a different density (per-track shape); raw `.dsk` geometry read from the SIR (raw probe) |
+| FLEX (on paper then; built since) | `Physical` addressed by (track, sector ID) through `indexOfId` | flat, 8.3 | write, delete, read and catalog protect; random-file flag; date | label, volume number | Linked 252-byte data sectors and a free chain (FLEX's own business); track 0 often a different density (per-track shape); raw `.dsk` geometry read from the SIR (raw probe) |
 
 What FLEX shows:
 
@@ -514,7 +534,7 @@ What FLEX shows:
 3. **Content transforms belong to the filesystem.** FLEX text compresses runs of spaces (a TAB byte followed by a count). Extract and view need an "expand" option, as CP/M needs "trim ^Z". Both go in `HostPolicy` and the viewers, not the core.
 4. **Retro-files needs a `flex` family.** It slots in as the format doc intends.
 
-(The FLEX layout above is from memory: SIR in track 0 sector 3, directory chained from sector 5, 24-byte entries, 2-byte link + 2-byte record number per data sector. Check it against the FLEX documentation before anything is built.)
+(The FLEX layout above was from memory. It has since been read from FLEX itself: FLEX Disk Wrangler's `docs/disc-format.md`.)
 
 Other things the check turned up:
 
@@ -523,7 +543,7 @@ Other things the check turned up:
 - **Detection scores aren't comparable.** CP/M scores are open-ended doubles and Acorn returns one verdict. Tiers solve the cross-factory question, and each factory keeps its own scoring.
 - **Tests use internals.** `guitest`, `sidetest` and `dragtest` call `dfsTree()`, `dosTree()`, `image()` and similar. The generic window should keep those as forwarding shims until the tests have been moved to the new API.
 
-## Migration plan
+## Migration plan (done: steps 1 to 6, November 2026)
 
 Six patch series, each leaving both apps building and passing their tests. Behaviour changes only from step 3 on.
 
@@ -1038,6 +1058,7 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    blank DFS disc), so `--fs=atom` opens one. Presets `atom-ss40` ... `atom-ds80`. The CLI's `put` takes
    `--atominpc` for a tool that lists it (`PutOptions::atomInPc`: the host files have AtomInPC's 16-byte header; the
    program reads it). `DW_CORE_VERSION` is 1.6.0.
+   (v1.6.1: a raw track may have 256 or more sectors, and `--diskdefs` says which definitions it skipped.)
 10. **The disc map and clearing unused space (core v1.7.0, series `map-core`).** The owner asked for a track and
    sector view of every disc (where files lie, what is used, what deleted data is left) and for clearing unused space
    back to E5. `fs/usage.h` (the map, the sink a volume fills, `Disc::usage`, `Disc::wipe`), `Volume::hasUsage`,
@@ -1054,6 +1075,9 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    colour, it vanished on a white cell in a dark theme). See "Undelete" above. Tests: `usagetest`, `clitest` and
    `uitest` sections, `fatundelete` (`tests/fat_undelete_check.py`: an independent reader, and discs mtools makes and
    deletes files on, undeleted and read back by mtools, `fsck.fat -n` clean). `DW_CORE_VERSION` is 1.8.0.
+   Between it and the next: v1.9.0 (series `hostfs`), `get --sidecars=hostfs` for a program that opts in and
+   `HostPolicy::uniqueAt`; v1.10.0 (series `columns`), the file list's column edges drag as in a spreadsheet and a window
+   is never narrower than its menus (`ui/treecolumns.h`).
 12. **The head in the sector IDs (core v1.11.0, CP/M Disk Wrangler issue #11).** `RawLayout::idHead` (default -1:
    the physical head, as before) is the head number `createBlank`, `setRawLayout` and `reshapeTrack` record in every
    sector ID. Research Machines' disc controller and FORMAT write head 0 on side 1 too, so CP/M Disk Wrangler sets 0
@@ -1076,7 +1100,26 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    `transferName` (a copy is `$.NAME`, so the letter rules and `.inf` files are as they were); `TransferItem::listed`
    keeps the source's own name for messages. A real `$` file's item carries family `atom`, `"qualifier": "$"`. A DFS
    disc is not affected. Tests: `moduletest`; Acorn Disk Wrangler's console cases. `DW_CORE_VERSION` is 1.13.0.
-15. **Host files written so that nothing is lost (core v1.17.0, series `review-2`).** The review found that a small file
+15. **Tidied, and names in messages (core v1.13.1, v1.13.2, series `tidy-1`, `tidy-2`).** The code made easy for a person
+   to manage: no compiler warnings, nothing from clazy level 1, `cli/commands.cpp` split by subject (`context.cpp`,
+   `commands_read.cpp`, `commands_files.cpp`, `commands_disc.cpp`, `cli.cpp`), and `ci/lint.sh` to keep it so, run by
+   GitHub here and for each program. A message is made with one `.arg(a, b, ...)`, never a chain, so that a file name
+   holding `%1` to `%9` comes out as it is (a chain filled the name's own `%1` in with the next text).
+16. **Extract: a deleted file, and broken links (core v1.14.0, series `tidy-4`).** `DiscWindow::exportDeleted` and
+   `extractOneDeleted`: one deleted file chosen by itself is undeleted in memory, written out and put back.
+   `hostname.h` has `hostNameTaken` (a broken symbolic link counts as there, which `QFileInfo::exists` says isn't) and
+   `clearBrokenLink`, so that no file is written wherever a broken link points. `ui::drawnIcon` makes a program's icon
+   from its drawing.
+17. **Nothing overwritten without asking (core v1.15.0, series `tidy-5`).** `xfer::HostPlan` works out every name an
+   extraction will write, sidecars included (`HostPolicy::sidecarName`, `sidecar`), says which are there
+   (`overwritten`), and writes that same plan; `writeHost` is a plan made and written at once. The window asks with
+   `confirmOverwrite`, and `withExtension` asks about a new image whose name had its extension added.
+   `get --manifest` onto a file that is there is a conflict (exit 5) without `--replace`. `ci/lint.sh` fails on a
+   function over 100 lines.
+18. **`new`, `convert` and `--manifest` onto a symbolic link (core v1.16.0, series `tidy-6`)** do as `get` does: a
+   broken link is a conflict without `--replace`, and with it the link itself is replaced, never what it points at (but
+   for a link in `/dev`). `discwindow.cpp` is three files (`discwindow_map.cpp`, `discwindow_files.cpp`).
+19. **Host files written so that nothing is lost (core v1.17.0, series `review-2`).** The review found that a small file
    written to a full disc was cut short with exit 0 (its bytes waited in memory and nobody looked at `close()`), and that
    a file replaced was deleted before the new one was moved in. `device/hostfile.h`: `writeAll` (written and handed to
    the system, or false), `moveOnto` (from `hostname.h`: one step, so a failure leaves what was there), `copyOnto` and

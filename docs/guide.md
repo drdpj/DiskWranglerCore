@@ -29,10 +29,11 @@ host-file rules of its machine (Acorn's `.inf` files, CP/M's `^Z` padding), its 
 
 | Layer | Folder | Qt | What it gives |
 | --- | --- | --- | --- |
-| Device | `diskwrangler/device/` | Core | `Container` (raw, ImageDisk, DSK, extended DSK, TeleDisk read-only), the physical view (cylinder / head / sector, by index or by sector ID), `Linear` (the disc as one run of bytes in its own numbering, through a `SideOrder`, with `slice`), staging, and the checked save (`Container::commit`, `SaveOptions`) |
-| Filesystem | `diskwrangler/fs/` | Core | `Volume`, `Path`, `Entry`, `AttrSpec`, `NameRules` (`volume.h`); `Disc` (`disc.h`); detection by tiers (`detection.h`); new-disc presets (`presets.h`) |
-| Modules | `diskwrangler/fs/dfs/`, `fs/fat/` | Core | Acorn DFS (with Watford 62-file discs, `.inf` lines, DFS letters copied to directories) and FAT12/16, each with its classes, its `Probe`, its `Volume` adapter and its presets. Take them if your machine's discs can hold them |
-| Transfer | `diskwrangler/xfer/` | Core | `TransferItem` (a file in flight), the retro-files format and `HostPolicy` (writing items as host files), `readHost` (reading host files and folders), the `Importer` (putting items onto a volume: conflicts, placement, directories) |
+| Device | `diskwrangler/device/` | Core | `Container` (raw, ImageDisk, DSK, extended DSK, TeleDisk read-only), the physical view (cylinder / head / sector, by index or by sector ID), `Linear` (the disc as one run of bytes in its own numbering, through a `SideOrder`, with `slice`), staging, the checked save (`Container::commit`, `SaveOptions`), and safe writing of files on the computer (`hostfile.h`) |
+| Filesystem | `diskwrangler/fs/` | Core | `Volume`, `Path`, `Entry`, `AttrSpec`, `NameRules` (`volume.h`); `Disc` (`disc.h`); detection by tiers (`detection.h`); new-disc presets (`presets.h`); the disc map and clearing (`usage.h`) |
+| Modules | `diskwrangler/fs/dfs/`, `fs/fat/` | Core | Acorn DFS (with Watford 62-file discs, Acorn Atom DOS, `.inf` lines, DFS letters copied to directories) and FAT12/16, each with its classes, its `Probe`, its `Volume` adapter and its presets. Take them if your machine's discs can hold them |
+| Tape | `diskwrangler/tape/` | Core | optional: tape images (UEF, TZX / CDT, TAP), read as tones, gaps and data, and written (see [Tapes](#tapes)) |
+| Transfer | `diskwrangler/xfer/` | Core | `TransferItem` (a file in flight), the retro-files format and `HostPolicy` (writing items as host files; `HostPlan` works out every name first), `readHost` (reading host files and folders), the `Importer` (putting items onto a volume: conflicts, placement, directories) |
 | Text | `diskwrangler/text/` | Core | the file-viewer registry with Plain and Hex viewers |
 | App | `diskwrangler/app/` | Core | `AppInfo` (who the program is), `Document` (the image a window shows), `AppSettings`, the clock `dw::now()`, files opened from the macOS Finder (`fileopen.h`), handing a disc to another program of the family (`handoff.h`) |
 | Command line | `diskwrangler/cli/` | Core | `runCli`, `Backend`, `OpenedImage`: every command, option, exit code and the JSON output |
@@ -46,7 +47,7 @@ with `ldd`. Never include a `ui/` header from a class the console program uses.
 The core is a git submodule at `core/`, pinned to a tag:
 
     git submodule add https://github.com/drdpj/DiskWranglerCore.git core
-    git -C core checkout v1.5.0
+    git -C core checkout v1.17.0        # the newest tag
     git add core .gitmodules
 
 qmake compiles the core's sources into the program. The window's `.pro`:
@@ -60,7 +61,7 @@ The console program has its own `.pro` beside it, named to end in `dw.pro` (the 
 what it stands on and is added once however often it is included.
 
 CMake: `add_subdirectory(core)`, then link `DiskWrangler::Core` (the window), `DiskWrangler::Cli` and `Qt::Core` (the
-console program), and `DiskWrangler::Dfs` / `DiskWrangler::Fat` for the modules. `DiskWrangler::Device`,
+console program), and `DiskWrangler::Dfs`, `DiskWrangler::Fat` or `DiskWrangler::Tape` for the modules. `DiskWrangler::Device`,
 `DiskWrangler::Fs` and `DiskWrangler::Xfer` are there for tests that need only part of it.
 
 Headers are included as `<diskwrangler/fs/volume.h>`. Everything is in namespace `dw` (`dw::device`, `dw::fs`,
@@ -92,7 +93,7 @@ Two rules for these classes:
 2. **A faithful `reload()`.** The class may cache what it decodes (a free-space map, a catalogue, a FAT, a
    directory). `reload()` reads all of it again from the staged disc, and after any change that succeeded it must
    give exactly the state the change left in memory, since that is what a failed transaction falls back to. Test it:
-   the core's `moduletest` and both programs' `voltest` compare, after every kind of change, the state in memory with
+   the core's `moduletest` and each program's `voltest` compare, after every kind of change, the state in memory with
    a reload of the same staging, and the bytes the next write makes from each.
 
 Anything that writes a date to the disc asks `dw::now()` (`app/clock.h`), never `QDateTime::currentDateTime()`: the
@@ -127,7 +128,10 @@ What to fill in:
   filesystem keeps nothing to undelete a file from; a filesystem that can't restore anything but still knows of
   deleted names (UniFLEX) returns false from `canUndelete`, saying why, and may list them as not restorable.
 - Where the filesystem has its own path syntax, `parsePath` / `displayPath` (DFS: `A.PROG`). Where an incoming item
-  needs placing by rules of its own, `placeIncoming` (ADFS puts DFS letters in subdirectories). Levels that aren't
+  needs placing by rules of its own, `placeIncoming` (ADFS puts DFS letters in subdirectories). Where a name
+  is shown, listed or copied differently from its path part, `listedName` and `transferName`; and `readInstead`, what a
+  command that only reads may take when a path isn't there (all three are for the Atom's default directory, a space).
+  Levels that aren't
   directories (CP/M user areas) are `NodeKind::Namespace`.
 
 A new machine's attributes need a family in the retro-files format ([retro-files-format.md](retro-files-format.md)):
@@ -192,11 +196,17 @@ same checks: Acorn's `Adfs::OpenedDisc`, CP/M's `Cpm::OpenedDisc`. It implements
 `dw::cli::OpenedImage` for the console program. It opens the container, attaches the filesystem classes for the
 candidate detection chose, mounts their adapters on its `Disc`, and decides which mounts are read-only and why.
 
+A document that writes a file by other means than `Container` (a raw copy, a `.bak`) uses `device/hostfile.h`:
+`writeAll` says when a file couldn't be written whole (a small file's bytes wait in memory, so on a full disc `write`
+itself succeeds), `moveOnto` and `copyOnto` replace a file in one step, and `sameFile` knows a file by its other names (a
+symbolic link, another case). Never delete a file before its replacement is written.
+
 ## The window
 
 `MainWindow` derives from `dw::ui::DiscWindow` (`ui/discwindow.h`; its header comment lists the steps). The kit
 makes the panes, the rows, the selection (as mount and `Path`), the standard actions and their enabling, the title
-and status, Save / Save As / Revert / Close, Delete, Extract, Properties, disc attributes, Check, the open pipeline
+and status, Save / Save As / Revert / Close, Delete, Extract (one deleted file by itself too), the disc map, clearing
+unused space, undelete, Properties, disc attributes, Check, the open pipeline
 (detection, the "which reading?" question, hand-over with Locate...), every import, Copy and Paste's clipboard, the
 sorting of what is dropped on a pane, what a window with nothing open does with dropped files, and New window. The
 program:
@@ -204,7 +214,8 @@ program:
 1. Calls `setupKit()` first in its constructor, then builds its menus and button bar from `action(Act::...)` and its
    own actions, in its own order, then `refresh()`.
 2. Fills the hooks it needs, all optional except the first group:
-   - `document()`, `appInfo()`, `actionSpec(act)` (texts, keys, button text; an empty text leaves an action out),
+   - `document()`, `appInfo()`, `actionSpec(act)` (texts, keys, button text; an empty text leaves an action out: `DiscMap`, `ClearUnused`,
+     `ShowDeleted` and `Undelete` appear once they have texts),
      `paneLayout(group)` (columns and expansion rules);
    - rows: `decorateRow` (cells from the program's own classes), `rootLabel`, and on `PaneHost` `orderRows` and
      `listChildren`; panes: `paneGroups`, `paneShown`, `paneTitle`, `createPane` (a `VolumePane` subclass with the
@@ -219,13 +230,17 @@ program:
      applies it in a transaction), `deleteItems`, `confirmDelete`, `deleteEachOnItsOwn`, `canRemove`;
    - imports: `importHooks(mount)` (where items go and with what attributes when the program's rules aren't the
      volume's, the question for a folder on a volume without directories, ...), `askReplace`, `importSummary`;
-   - Extract: `hostPolicy(items)` (how items become host files);
+   - Extract: `hostPolicy(items)` (how items become host files: names, and `sidecarName` / `sidecar` for a file written
+     beside each, which are then asked about too). A program with an Extract of its own starts it with
+     `extractOneDeleted`, makes a `HostPlan`, asks `confirmOverwrite(plan)`, then writes that same plan;
    - status and messages: `statusVariants`, `presentStatus`, `message`.
 3. Overrides the slots the kit leaves empty: `newImageDialog`, `openDialog`, `viewSelected`, `addFilesDialog`,
    `addFolderDialog`, `copySelected`, `paste`, `renameSelected`, `newDirectory`, `about`. Copy and Paste are short:
    `copySelected` exports the selection (`exportItems`) and hands it to `publishCopy` with the program's `DragSpec`;
    `paste` works out where a paste goes and gives `pasteClipboard` the program's three imports (its own copy,
    retro-files JSON, a file manager's files).
+   `newImageDialog` passes the name chosen through `withExtension`, which asks when the extension it adds makes the name
+   of a file that is there.
 
 A function of the program with the name of a kit function hides every kit function of that name (C++): bring the
 kit's back with `using DiscWindow::writable;` and so on.
@@ -310,6 +325,8 @@ folder, the system's records), starts it with the image, and says so, with Locat
   save), a GUI test on the kit, and golden-image tests of its console program (`tests/cli/run_cli.sh`: commands run
   on fixed images with `SOURCE_DATE_EPOCH` set, outputs and image hashes compared), and `ci/check-manpage.sh` on its
   manual page.
+- `ci/lint.sh [<source dir>]` (in a program, `core/ci/lint.sh`): no compiler warnings, nothing from clazy level 1, and no
+  function over 100 lines. GitHub runs it on every push, here and for each program.
 - Test data is made by the tests themselves, deterministically: random bytes now and then look like a disc.
 
 ## Versions and changes to the core

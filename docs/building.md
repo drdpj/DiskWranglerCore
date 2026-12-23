@@ -108,12 +108,14 @@ check on macOS and Windows that it starts.
 | Windows 10+, x64 | MSYS2 UCRT64, Qt 6 | `.zip` of the program with its DLLs and plugins; for a release, also `...-setup.exe`, an Inno Setup installer of the same files (`core/ci/installer.iss`) |
 | macOS 12+, Intel and Apple Silicon | Qt's official Qt 6.8 LTS (universal) | `.dmg`, signed ad hoc only (right-click > Open the first time) |
 | Linux x86_64 | Ubuntu 22.04, Qt 6, linuxdeploy | AppImage (carries its own Qt) |
-| Ubuntu 22.04+ / Debian 12+, amd64 | the same build, `core/ci/make-deb.sh` | `.deb` using the system's Qt (about 300 KB) |
+| Ubuntu 22.04+ / Debian 12+, amd64 | the same build, `core/ci/make-deb.sh` | `.deb` using the system's Qt (about 1 MB) |
 
-* **Every push to `main` and every pull request** builds all three; the packages are kept for 90 days as the
+* **Every push to `main` and every pull request** builds for all three systems and runs the code checks
+  (`core/ci/lint.sh`: compiler warnings, clazy level 1, functions over 100 lines); the packages are kept for 90 days as the
   run's artifacts (at the bottom of the run's summary page).
-* **Pushing a tag starting with `v`** also publishes them as a GitHub release. Its notes are
-  `release-notes/<tag>.md` when the repository has that file (commit it before tagging), otherwise GitHub lists the
+* **Pushing a tag starting with `v`** also publishes them as a GitHub release. It is published only if all three builds pass. Its notes are
+  `release-notes/<tag>.md` when the repository has that file (commit it before tagging, with the README and manual page up
+  to date), otherwise GitHub lists the
   pull requests merged since the last release. A tag with a suffix (`v1.1.0-beta.1`, `v1.1.0-rc.1`) makes a
   pre-release.
 
@@ -151,6 +153,6 @@ every third-party component Qt records in a `qt_attribution.json` (`core/ci/qt-a
 ## Shared files
 `ci/`, `docs/building.md`, `docs/building-windows-32bit.md`, `docs/retro-files-format.md`, the settings helper, the
 button bar, the Finder-open filter and the licences viewer (`diskwrangler/`) are in DiskWranglerCore; change them
-there and move each program's `core/` to the new version tag. These are still identical copies in both
-repositories, so change them in both: `.github/workflows/build.yml`, `src/licences.qrc`, `licences/`,
+there and move each program's `core/` to the new version tag. These are still identical copies in the three
+programs' repositories, so change them in all three: `.github/workflows/build.yml`, `src/licences.qrc`, `licences/`,
 `version.pri` and `version.cmake`.

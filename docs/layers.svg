@@ -5,42 +5,42 @@
 <text x='24' y='50' font-size='11.5' fill='#4b5563'>Each core layer uses only the layers below it; the filesystem interface is the contract</text>
 <rect x='24' y='72' width='224' height='72' rx='8' fill='none' stroke='#6b7280' stroke-width='1.25'/>
 <text x='136.0' y='96' font-weight='600' text-anchor='middle' fill='#111827'>Acorn Disk Wrangler</text>
-<text x='136.0' y='116' font-size='11.5' text-anchor='middle' fill='#4b5563'>ADFS plug-in; DFS, FAT modules</text>
+<text x='136.0' y='116' font-size='11.5' text-anchor='middle' fill='#4b5563'>ADFS, RISC OS, tapes; DFS, FAT</text>
 <text x='136.0' y='132' font-size='11.5' text-anchor='middle' fill='#4b5563'>BBC BASIC viewer</text>
 <rect x='268' y='72' width='224' height='72' rx='8' fill='none' stroke='#6b7280' stroke-width='1.25'/>
 <text x='380.0' y='96' font-weight='600' text-anchor='middle' fill='#111827'>CP/M Disk Wrangler</text>
 <text x='380.0' y='116' font-size='11.5' text-anchor='middle' fill='#4b5563'>CP/M, Torch plug-ins, diskdefs</text>
 <text x='380.0' y='132' font-size='11.5' text-anchor='middle' fill='#4b5563'>CP/M text and WordStar viewer</text>
-<rect x='512' y='72' width='224' height='72' rx='8' fill='none' stroke='#6b7280' stroke-width='1.25' stroke-dasharray='5 4'/>
+<rect x='512' y='72' width='224' height='72' rx='8' fill='none' stroke='#6b7280' stroke-width='1.25'/>
 <text x='624.0' y='96' font-weight='600' text-anchor='middle' fill='#111827'>FLEX Disk Wrangler</text>
-<text x='624.0' y='116' font-size='11.5' text-anchor='middle' fill='#4b5563'>FLEX plug-in (future)</text>
+<text x='624.0' y='116' font-size='11.5' text-anchor='middle' fill='#4b5563'>FLEX, UniFLEX plug-ins</text>
 <text x='624.0' y='132' font-size='11.5' text-anchor='middle' fill='#4b5563'>space-expanding text viewer</text>
 <g fill='none' stroke='#6b7280' stroke-width='1.25'>
 <path d='M136.0 144V192' marker-end='url(#layers-arrow)'/>
 <path d='M380.0 144V192' marker-end='url(#layers-arrow)'/>
-<path d='M624.0 144V192' marker-end='url(#layers-arrow)' stroke-dasharray='5 4'/>
+<path d='M624.0 144V192' marker-end='url(#layers-arrow)'/>
 <path d='M380 568V592' marker-end='url(#layers-arrow)'/></g>
-<text x='390.0' y='172' font-size='11.5' fill='#4b5563'>register factories, viewers, presets</text>
+<text x='390.0' y='172' font-size='11.5' fill='#4b5563'>register probes, viewers, presets</text>
 <rect x='24' y='192' width='712' height='376' rx='8' fill='none' stroke='#6b7280' stroke-width='1.25'/>
 <text x='40' y='214' font-weight='600' fill='#111827'>DiskWranglerCore (git submodule, pinned to a tag)</text>
 <rect x='40' y='224' width='680' height='56' rx='8' fill='none' fill-opacity='1' stroke='#6b7280' stroke-width='1.25'/>
-<text x='56' y='248' font-weight='600' fill='#111827'>wapp</text>
-<text x='56' y='264' font-size='11.5' fill='#4b5563'>runApp(AppInfo), icons, settings, CI and installer templates</text>
+<text x='56' y='248' font-weight='600' fill='#111827'>app, ui/startup.h</text>
+<text x='56' y='264' font-size='11.5' fill='#4b5563'>AppInfo, Document, settings, the clock, start-up, handing a disc to another program</text>
 <rect x='40' y='292' width='452' height='56' rx='8' fill='none' fill-opacity='1' stroke='#6b7280' stroke-width='1.25'/>
-<text x='56' y='316' font-weight='600' fill='#111827'>wui</text>
-<text x='56' y='332' font-size='11.5' fill='#4b5563'>Main window, VolumePanes, schema-built Properties, viewer</text>
+<text x='56' y='316' font-weight='600' fill='#111827'>ui</text>
+<text x='56' y='332' font-size='11.5' fill='#4b5563'>DiscWindow, VolumePane, ImportSession, disc map, viewer</text>
 <rect x='508' y='292' width='212' height='56' rx='8' fill='none' fill-opacity='1' stroke='#6b7280' stroke-width='1.25'/>
-<text x='524' y='316' font-weight='600' fill='#111827'>wcli</text>
+<text x='524' y='316' font-weight='600' fill='#111827'>cli</text>
 <text x='524' y='332' font-size='11.5' fill='#4b5563'>Console tools, --json, scripts</text>
 <rect x='40' y='360' width='680' height='56' rx='8' fill='#2563eb' fill-opacity='0.12' stroke='#2563eb' stroke-width='2'/>
-<text x='56' y='384' font-weight='600' fill='#111827'>wcore: fs, detect, xfer, text</text>
-<text x='56' y='400' font-size='11.5' fill='#4b5563'>Volume, Disc, AttrSpec; probe registry with tiers; retro-files, HostPolicy; hex and plain text</text>
+<text x='56' y='384' font-weight='600' fill='#111827'>fs, xfer, text</text>
+<text x='56' y='400' font-size='11.5' fill='#4b5563'>Volume, Disc, AttrSpec; probes with tiers; retro-files, HostPolicy, Importer; hex and plain text</text>
 <rect x='40' y='428' width='680' height='56' rx='8' fill='none' fill-opacity='1' stroke='#6b7280' stroke-width='1.25'/>
-<text x='56' y='452' font-weight='600' fill='#111827'>wcore: device</text>
-<text x='56' y='468' font-size='11.5' fill='#4b5563'>Containers (raw, IMD, DSK, EDSK, TD0), staging and commit; Physical, Linear, Mapping</text>
+<text x='56' y='452' font-weight='600' fill='#111827'>device</text>
+<text x='56' y='468' font-size='11.5' fill='#4b5563'>Containers (raw, IMD, DSK, EDSK, TD0), staging, checked save; Linear, SideOrder</text>
 <rect x='40' y='496' width='680' height='56' rx='8' fill='none' fill-opacity='1' stroke='#6b7280' stroke-width='1.25' stroke-dasharray='5 4'/>
 <text x='56' y='520' font-weight='600' fill='#111827'>Optional modules: an app compiles only what it registers</text>
-<text x='56' y='536' font-size='11.5' fill='#4b5563'>fs/dfs with .inf sidecars; fs/fat; later device/flux (HFE, SCP, WOZ)</text>
+<text x='56' y='536' font-size='11.5' fill='#4b5563'>fs/dfs with Atom DOS and .inf sidecars; fs/fat; tape (UEF, TZX, TAP)</text>
 <rect x='110' y='592' width='540' height='40' rx='8' fill='none' stroke='#6b7280' stroke-width='1.25'/>
-<text x='380' y='616' text-anchor='middle' fill='#111827'>Image files: .adl .ssd .dsk .imd .td0 scsi0.dat; later .hfe .scp .woz</text>
+<text x='380' y='616' text-anchor='middle' fill='#111827'>Image files: .adl .adf .ssd .dsk .imd .td0 .uef scsi0.dat</text>
 </svg>
