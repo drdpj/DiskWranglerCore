@@ -136,6 +136,7 @@ add_library(diskwrangler-core STATIC
     diskwrangler/text/viewers.cpp
     diskwrangler/ui/discmap.cpp
     diskwrangler/ui/discwindow.cpp
+    diskwrangler/ui/discwindow_files.cpp
     diskwrangler/ui/discwindow_map.cpp
     diskwrangler/ui/dragoutmime.cpp
     diskwrangler/ui/handoffdialog.cpp

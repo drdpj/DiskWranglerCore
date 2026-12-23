@@ -53,6 +53,7 @@ SOURCES += $$PWD/diskwrangler/app/handoff.cpp \
            $$PWD/diskwrangler/text/viewers.cpp \
            $$PWD/diskwrangler/ui/discmap.cpp \
            $$PWD/diskwrangler/ui/discwindow.cpp \
+           $$PWD/diskwrangler/ui/discwindow_files.cpp \
            $$PWD/diskwrangler/ui/discwindow_map.cpp \
            $$PWD/diskwrangler/ui/dragoutmime.cpp \
            $$PWD/diskwrangler/ui/handoffdialog.cpp \
