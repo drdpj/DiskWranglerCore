@@ -492,6 +492,9 @@ protected:
     QString documentName() const;
 
 private:
+    void makePanes();
+    void makeActions();
+    QAction *makeAction(Act a);
     void showContextMenu(const QPoint &pos);
     void updateTabs();
     bool exportEntry(const fs::Volume *v, const fs::Path &path, const fs::Entry &e, TransferItem *t, QString *err, int depth) const;

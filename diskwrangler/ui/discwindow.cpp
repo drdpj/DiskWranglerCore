@@ -103,6 +103,13 @@ private:
 
 void DiscWindow::setupKit() {
     new MenuBarFloor(this, menuBar());
+    makePanes();
+    makeActions();
+    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, &DiscWindow::updateUi);
+}
+
+// A pane for each group: the only one fills the window, several have a tab each.
+void DiscWindow::makePanes() {
     m_groups = paneGroups();
     if (m_groups.isEmpty()) m_groups << QString();
     for (const QString &g : std::as_const(m_groups)) {
@@ -120,18 +127,17 @@ void DiscWindow::setupKit() {
             hostFilesDropped(p, target, paths);
         });
     }
-    if (m_panes.size() == 1) {
-        setCentralWidget(m_panes.first());
-    } else {
-        m_tabs = new QTabWidget(this);
-        for (int i = 0; i < m_panes.size(); ++i) m_tabs->addTab(m_panes[i], paneTitle(m_groups[i]));
-        for (int i = m_panes.size() - 1; i >= 0; --i)       // a tab that isn't wanted yet: its pane stays in the window
-            if (!paneShown(m_groups[i])) m_tabs->removeTab(i);
-        connect(m_tabs, &QTabWidget::currentChanged, this, &DiscWindow::updateUi);
-        setCentralWidget(m_tabs);
-    }
+    if (m_panes.size() == 1) { setCentralWidget(m_panes.first()); return; }
+    m_tabs = new QTabWidget(this);
+    for (int i = 0; i < m_panes.size(); ++i) m_tabs->addTab(m_panes[i], paneTitle(m_groups[i]));
+    for (int i = m_panes.size() - 1; i >= 0; --i)       // a tab that isn't wanted yet: its pane stays in the window
+        if (!paneShown(m_groups[i])) m_tabs->removeTab(i);
+    connect(m_tabs, &QTabWidget::currentChanged, this, &DiscWindow::updateUi);
+    setCentralWidget(m_tabs);
+}
 
-    // The standard actions, in this order (the program puts them in its menus in its own).
+// The standard actions, in this order (the program puts them in its menus in its own).
+void DiscWindow::makeActions() {
     struct Slot { Act a; void (DiscWindow::*f)(); };
     const QVector<Slot> table = {
         {Act::NewWindow, &DiscWindow::newWindow}, {Act::NewImage, &DiscWindow::newImageDialog},
@@ -144,27 +150,28 @@ void DiscWindow::setupKit() {
         {Act::DiscMap, &DiscWindow::showDiscMap}, {Act::ClearUnused, &DiscWindow::clearUnused},
         {Act::Undelete, &DiscWindow::undeleteSelected},
     };
-    auto make = [this](Act a) -> QAction * {
-        const ActionSpec s = actionSpec(a);
-        if (s.text.isEmpty()) return nullptr;
-        auto *x = new QAction(s.text, this);
-        if (!s.keys.isEmpty()) x->setShortcuts(s.keys);
-        if (!s.iconText.isEmpty()) x->setIconText(s.iconText);
-        if (!s.toolTip.isEmpty()) x->setToolTip(s.toolTip);
-        m_actions.insert(int(a), x);
-        return x;
-    };
     for (const Slot &s : table)
-        if (QAction *x = make(s.a)) connect(x, &QAction::triggered, this, [this, s] { (this->*s.f)(); });
-    if (QAction *x = make(Act::Save)) connect(x, &QAction::triggered, this, [this] { save(); });
-    if (QAction *x = make(Act::Close)) connect(x, &QAction::triggered, this, &QWidget::close);
-    if (QAction *x = make(Act::Quit)) connect(x, &QAction::triggered, qApp, &QApplication::closeAllWindows);
-    if (QAction *x = make(Act::ShowDeleted)) {
+        if (QAction *x = makeAction(s.a)) connect(x, &QAction::triggered, this, [this, s] { (this->*s.f)(); });
+    if (QAction *x = makeAction(Act::Save)) connect(x, &QAction::triggered, this, [this] { save(); });
+    if (QAction *x = makeAction(Act::Close)) connect(x, &QAction::triggered, this, &QWidget::close);
+    if (QAction *x = makeAction(Act::Quit)) connect(x, &QAction::triggered, qApp, &QApplication::closeAllWindows);
+    if (QAction *x = makeAction(Act::ShowDeleted)) {
         x->setCheckable(true);
         x->setChecked(m_showDeleted);
         connect(x, &QAction::toggled, this, &DiscWindow::setShowDeleted);
     }
-    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, &DiscWindow::updateUi);
+}
+
+// The action as the program words it (actionSpec), or null when it has none.
+QAction *DiscWindow::makeAction(Act a) {
+    const ActionSpec s = actionSpec(a);
+    if (s.text.isEmpty()) return nullptr;
+    auto *x = new QAction(s.text, this);
+    if (!s.keys.isEmpty()) x->setShortcuts(s.keys);
+    if (!s.iconText.isEmpty()) x->setIconText(s.iconText);
+    if (!s.toolTip.isEmpty()) x->setToolTip(s.toolTip);
+    m_actions.insert(int(a), x);
+    return x;
 }
 
 VolumePane *DiscWindow::createPane(const QString &) { return new VolumePane; }
