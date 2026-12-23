@@ -74,88 +74,123 @@ double securitySeconds(const QByteArray &b, double base) {
 
 bool isModal(int id) { return id == 0x0113 || id == 0x0115 || id == 0x0117 || id == 0x0101 || id == 0x0103; }
 
-QVector<Piece> uefPieces(const QVector<Chunk> &ch) {
+// A UEF tape's chunks read one after another into pieces. Data chunks of the same coding make one piece.
+class UefPieces {
+public:
+    void add(int i, const Chunk &k);
     QVector<Piece> out;
-    double base = 1200;
-    int baud = 1200;
-    bool open = false;                                   // the last piece is a Data run that may go on
-    auto addData = [&](int i, const QByteArray &bytes, const Coding &c, const QString &problem) {
-        if (open && out.last().coding == c && out.last().problem.isEmpty() && problem.isEmpty()) {
-            out.last().bytes += bytes;
-            out.last().last = i;
-            out.last().ends.append(out.last().bytes.size());
-            return;
-        }
-        Piece p;
-        p.type = Piece::Data;
-        p.first = p.last = i;
-        p.bytes = bytes;
-        p.ends = {int(bytes.size())};
-        p.coding = c;
-        p.problem = problem;
-        out.append(p);
-        open = true;
-    };
-    for (int i = 0; i < ch.size(); ++i) {
-        const Chunk &k = ch[i];
-        const QByteArray &b = k.body;
-        Coding c;
-        c.kind = Coding::Serial;
-        c.baud = baud;
-        c.baseHz = base;
-        if (k.id == 0x0113 && b.size() >= 4) base = uef::getFloat(b, 0);
-        else if (k.id == 0x0117 && b.size() >= 2) baud = int(le(b, 0, 2));
-        if (isModal(k.id)) {
-            if (open) { out.last().last = i; out.last().ends.append(out.last().bytes.size()); continue; }
-            Piece p;
-            p.type = Piece::Info;
-            p.first = p.last = i;
-            out.append(p);
-            continue;
-        }
-        switch (k.id) {
-        case 0x0100: addData(i, b, c, QString()); continue;
-        case 0x0102: {
-            c.explicitBits = true;
-            QString problem;
-            const QByteArray bytes = frameBits(b, &problem);
-            addData(i, bytes, c, problem);
-            continue;
-        }
-        case 0x0104: {
-            if (b.size() < 3) break;
-            c.dataBits = uchar(b[0]);
-            c.parity = b[1];
-            const int stop = qint8(b[2]);
-            c.stopBits = stop < 0 ? -stop : stop;
-            c.extraWave = stop < 0;
-            addData(i, b.mid(3), c, QString());
-            continue;
-        }
-        case 0x0105: c.atom = true; addData(i, b, c, QString()); continue;
-        default: break;
-        }
-        open = false;
-        Piece p;
-        p.first = p.last = i;
-        const int bitCycles = baud == 300 ? 4 : 1;       // cycles of the base frequency in a 0 bit
-        switch (k.id) {
-        case 0x0110: p.type = Piece::Tone; p.seconds = le(b, 0, 2) / (2 * base); break;
-        case 0x0111:
-            p.type = Piece::Tone;
-            p.seconds = (le(b, 0, 2) + le(b, 2, 2)) / (2 * base) + 10.0 * bitCycles / base;
-            break;
-        case 0x0114: p.type = Piece::Tone; p.seconds = securitySeconds(b, base); break;
-        // &0112: n in units of 1/(2 * base) s. (The specification's text says 1/(2n * base), which gives
-        // microseconds for the 600 and 2000 real tapes hold; read as n / (2 * base) they are 0.25 and 0.83 s.)
-        case 0x0112: p.type = Piece::Gap; p.seconds = le(b, 0, 2) / (2 * base); break;
-        case 0x0116: p.type = Piece::Gap; p.seconds = b.size() >= 4 ? uef::getFloat(b, 0) : 0; break;
-        case Chunk::Tail: p.type = Piece::Info; p.problem = "the damaged end of the file"; break;
-        default: p.type = Piece::Info; break;
-        }
-        out.append(p);
+
+private:
+    void modal(int i, const Chunk &k);
+    bool dataChunk(int i, const Chunk &k);
+    void addData(int i, const QByteArray &bytes, const Coding &c, const QString &problem = QString());
+    Piece silent(const Chunk &k) const;
+
+    double m_base = 1200;                                // the base frequency, and the speed, set by modal chunks
+    int m_baud = 1200;
+    bool m_open = false;                                 // the last piece is a Data run that may go on
+};
+
+void UefPieces::add(int i, const Chunk &k) {
+    if (isModal(k.id)) { modal(i, k); return; }
+    if (dataChunk(i, k)) return;
+    m_open = false;
+    Piece p = silent(k);
+    p.first = p.last = i;
+    out.append(p);
+}
+
+// A chunk that changes how the ones after it are read. It doesn't end a data run.
+void UefPieces::modal(int i, const Chunk &k) {
+    if (k.id == 0x0113 && k.body.size() >= 4) m_base = uef::getFloat(k.body, 0);
+    else if (k.id == 0x0117 && k.body.size() >= 2) m_baud = int(le(k.body, 0, 2));
+    if (m_open) {
+        out.last().last = i;
+        out.last().ends.append(out.last().bytes.size());
+        return;
     }
-    return out;
+    Piece p;
+    p.type = Piece::Info;
+    p.first = p.last = i;
+    out.append(p);
+}
+
+// False: not data (or a defined-data chunk too short to say how it is coded).
+bool UefPieces::dataChunk(int i, const Chunk &k) {
+    const QByteArray &b = k.body;
+    Coding c;
+    c.kind = Coding::Serial;
+    c.baud = m_baud;
+    c.baseHz = m_base;
+    switch (k.id) {
+    case 0x0100: addData(i, b, c); return true;
+    case 0x0102: {
+        c.explicitBits = true;
+        QString problem;
+        const QByteArray bytes = frameBits(b, &problem);
+        addData(i, bytes, c, problem);
+        return true;
+    }
+    case 0x0104: {
+        if (b.size() < 3) return false;
+        c.dataBits = uchar(b[0]);
+        c.parity = b[1];
+        const int stop = qint8(b[2]);
+        c.stopBits = stop < 0 ? -stop : stop;
+        c.extraWave = stop < 0;
+        addData(i, b.mid(3), c);
+        return true;
+    }
+    case 0x0105: c.atom = true; addData(i, b, c); return true;
+    default: return false;
+    }
+}
+
+void UefPieces::addData(int i, const QByteArray &bytes, const Coding &c, const QString &problem) {
+    if (m_open && out.last().coding == c && out.last().problem.isEmpty() && problem.isEmpty()) {
+        out.last().bytes += bytes;
+        out.last().last = i;
+        out.last().ends.append(out.last().bytes.size());
+        return;
+    }
+    Piece p;
+    p.type = Piece::Data;
+    p.first = p.last = i;
+    p.bytes = bytes;
+    p.ends = {int(bytes.size())};
+    p.coding = c;
+    p.problem = problem;
+    out.append(p);
+    m_open = true;
+}
+
+// A tone, a gap, or information: a chunk with no data.
+Piece UefPieces::silent(const Chunk &k) const {
+    const QByteArray &b = k.body;
+    const double half = 2 * m_base;                      // half cycles of the base frequency a second
+    const int bitCycles = m_baud == 300 ? 4 : 1;         // cycles of the base frequency in a 0 bit
+    Piece p;
+    switch (k.id) {
+    case 0x0110: p.type = Piece::Tone; p.seconds = le(b, 0, 2) / half; break;
+    case 0x0111:
+        p.type = Piece::Tone;
+        p.seconds = (le(b, 0, 2) + le(b, 2, 2)) / half + 10.0 * bitCycles / m_base;
+        break;
+    case 0x0114: p.type = Piece::Tone; p.seconds = securitySeconds(b, m_base); break;
+    // &0112: n in units of 1/(2 * base) s. (The specification's text says 1/(2n * base), which gives
+    // microseconds for the 600 and 2000 real tapes hold; read as n / (2 * base) they are 0.25 and 0.83 s.)
+    case 0x0112: p.type = Piece::Gap; p.seconds = le(b, 0, 2) / half; break;
+    case 0x0116: p.type = Piece::Gap; p.seconds = b.size() >= 4 ? uef::getFloat(b, 0) : 0; break;
+    case Chunk::Tail: p.type = Piece::Info; p.problem = "the damaged end of the file"; break;
+    default: p.type = Piece::Info; break;
+    }
+    return p;
+}
+
+QVector<Piece> uefPieces(const QVector<Chunk> &ch) {
+    UefPieces p;
+    for (int i = 0; i < ch.size(); ++i) p.add(i, ch[i]);
+    return p.out;
 }
 
 QVector<Piece> tzxPieces(Kind kind, const QVector<Chunk> &ch) {
