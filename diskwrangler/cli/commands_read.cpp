@@ -77,76 +77,110 @@ void fillInfo(Ctx &c, const Parsed &p, Result *res) {
     *res = r;
 }
 
-// info as text (docs/cli.md, "info text layout"), made from the JSON fillInfo built: the container, the detection, the
-// format (cpmdw) or side order (acorndw), the reading, the definition (cpmdw, a layout not in the library) and the
-// volumes. A disc that could not be opened has only the first two: what was found, and the other readings --fs chooses
-// between.
-void infoText(Ctx &c, const Result &res) {
-    const QJsonObject k = res["container"].toObject(), ch = res["chosen"].toObject(), app = res["app"].toObject();
-    auto line = [](const QString &s) { printf("%s\n", qPrintable(s)); };
-    auto indented = [&](const QString &s, int n = 2) { line(QString(n, ' ') + s); };
+namespace {
 
-    if (!k.isEmpty()) {
-        device::Container *ct = c.img ? c.img->disc().container() : nullptr;
-        const bool ro = k["readOnly"].toBool() || !QFileInfo(c.imagePath).isWritable() || (ct && !ct->writable());
-        line(QString("container: %1, %2 bytes%3").arg(k["kind"].toString()).arg(qint64(k["size"].toDouble())).arg(ro ? ", read-only" : ""));
-    }
+void line(const QString &s) { printf("%s\n", qPrintable(s)); }
+void indented(const QString &s) { line("  " + s); }
 
+void infoContainer(Ctx &c, const QJsonObject &k) {
+    if (k.isEmpty()) return;
+    const device::Container *ct = c.img ? c.img->disc().container() : nullptr;
+    const bool ro = k["readOnly"].toBool() || !QFileInfo(c.imagePath).isWritable() || (ct && !ct->writable());
+    line(QString("container: %1, %2 bytes%3")
+             .arg(k["kind"].toString()).arg(qint64(k["size"].toDouble())).arg(ro ? ", read-only" : ""));
+}
+
+// What was found, its notes (returned), and the other readings.
+QStringList infoDetection(Ctx &c, const Result &res) {
+    const QJsonObject ch = res["chosen"].toObject();
     QString detection = "detection: " + res["verdict"].toString();
     if (!ch.isEmpty()) detection += QString(": %1 (%2)").arg(ch["description"].toString(), ch["tier"].toString());
     line(detection);
     QStringList notes;
     const auto noteList = ch["notes"].toArray();
-    for (const QJsonValue &n : noteList) if (!n.toString().isEmpty()) { notes << n.toString(); indented(n.toString()); }
+    for (const QJsonValue &n : noteList)
+        if (!n.toString().isEmpty()) {
+            notes << n.toString();
+            indented(n.toString());
+        }
     const QJsonArray cands = res["candidates"].toArray();
     for (int i = 0; i < cands.size(); ++i) {
         if (i == c.outcome.chosen) continue;
         const QJsonObject o = cands[i].toObject();
         indented(QString("also: %1 (%2)").arg(o["description"].toString(), o["tier"].toString()));
     }
-    if (!c.img) return;
+    return notes;
+}
 
+void infoFormatOrSides(const QJsonObject &app) {
     const QJsonObject fmt = app["format"].toObject(), sides = app["sides"].toObject();
     if (!fmt.isEmpty()) {
         const QString name = fmt["name"].toString();
-        if (name == "detected" || name == "by-hand") line("format: custom, not in the library");      // (its name and origin are both "detected")
+        // (a custom format's name and origin are both "detected")
+        if (name == "detected" || name == "by-hand") line("format: custom, not in the library");
         else line(QString("format: %1 (%2)").arg(name, fmt["origin"].toString()));
         if (!fmt["summary"].toString().isEmpty()) indented(fmt["summary"].toString());
     } else if (sides["doubleSided"].toBool()) {
-        line(QString("sides: %1, %2").arg(sides["order"].toString(), sides["forced"].toBool() ? "forced" : sides["confirmed"].toBool() ? "detected" : "assumed"));
+        const QString how = sides["forced"].toBool() ? "forced" : sides["confirmed"].toBool() ? "detected" : "assumed";
+        line(QString("sides: %1, %2").arg(sides["order"].toString(), how));
     }
+}
 
-    // cpmdw reports its own confidence and the reason for it; acorndw's reading is the chosen candidate's tier
+// cpmdw reports its own confidence and the reason for it; acorndw's reading is the chosen candidate's tier. notes: those
+// already shown.
+void infoReading(Ctx &c, const QJsonObject &app, const QJsonObject &chosen, const QStringList &notes) {
     const bool own = app.contains("confidence");
-    const QString confidence = own ? app["confidence"].toString() : ch["tier"].toString();
-    const bool safe = own ? app["safeToWrite"].toBool() : ch.value("safeToWrite").toBool(true);
+    const QString confidence = own ? app["confidence"].toString() : chosen["tier"].toString();
+    const bool safe = own ? app["safeToWrite"].toBool() : chosen.value("safeToWrite").toBool(true);
     line(QString("reading: %1, %2").arg(confidence, safe ? "safe to write" : "read-only"));
     const QString why = own ? app["why"].toString() : QString();
     if (!why.isEmpty() && !notes.contains(why)) indented(why);            // (cpmdw's candidate notes already say it)
     if (!safe && !c.img->readOnlyWhy().isEmpty()) indented(c.img->readOnlyWhy());
+}
 
-    if (app.contains("fromLibrary") && !app["fromLibrary"].toBool() && !fmt["diskdef"].toString().isEmpty()) {
-        line("definition:");
-        const auto lines = fmt["diskdef"].toString().split('\n');
-        for (const QString &l : lines) indented(l);
-        indented("To change this disc, save the definition to a file, give it a name,");
-        indented("and pass --diskdefs=FILE --format=NAME with each command.");
+void infoDefinition(const QJsonObject &app) {
+    const QString diskdef = app["format"].toObject()["diskdef"].toString();
+    if (!app.contains("fromLibrary") || app["fromLibrary"].toBool() || diskdef.isEmpty()) return;
+    line("definition:");
+    const auto lines = diskdef.split('\n');
+    for (const QString &l : lines) indented(l);
+    indented("To change this disc, save the definition to a file, give it a name,");
+    indented("and pass --diskdefs=FILE --format=NAME with each command.");
+}
+
+void infoVolume(Ctx &c, const QJsonObject &o) {
+    const QJsonObject i = o["info"].toObject();
+    const QString vol = o["vol"].toString();
+    QString head = QString("volume %1: %2 (%3)").arg(vol, o["label"].toString(), o["fsId"].toString());
+    for (int m = 0; m < c.img->disc().mounts().size(); ++m) {
+        if (c.img->volName(m) != vol) continue;
+        const WriteBlock w = writeBlock(c.img.get(), m);
+        if (!w.blocked()) continue;
+        const bool said = w.why.isEmpty() || w.why == c.img->readOnlyWhy();        // (by the reading)
+        head += said ? QString(", read-only") : ", read-only: " + w.why;
     }
+    line(head);
+    if (!i["title"].toString().isEmpty()) indented(QString("title: \"%1\"").arg(i["title"].toString()));
+    const qint64 total = qint64(i["total"].toDouble()), free = qint64(i["free"].toDouble());
+    indented(QString("%1 used, %2 free, %3 bytes").arg(total - free).arg(free).arg(total));
+}
 
+} // namespace
+
+// info as text (docs/cli.md, "info text layout"), made from the JSON fillInfo built: the container, the detection, the
+// format (cpmdw) or side order (acorndw), the reading, the definition (cpmdw, a layout not in the library) and the
+// volumes. A disc that could not be opened has only the first two: what was found, and the other readings --fs chooses
+// between.
+void infoText(Ctx &c, const Result &res) {
+    infoContainer(c, res["container"].toObject());
+    const QStringList notes = infoDetection(c, res);
+    if (!c.img) return;
+    const QJsonObject app = res["app"].toObject();
+    infoFormatOrSides(app);
+    infoReading(c, app, res["chosen"].toObject(), notes);
+    infoDefinition(app);
     const auto volumes = res["volumes"].toArray();
-    for (const QJsonValue &v : volumes) {
-        const QJsonObject o = v.toObject(), i = o["info"].toObject();
-        QString head = QString("volume %1: %2 (%3)").arg(o["vol"].toString(), o["label"].toString(), o["fsId"].toString());
-        for (int m = 0; m < c.img->disc().mounts().size(); ++m) {
-            if (c.img->volName(m) != o["vol"].toString()) continue;
-            const WriteBlock w = writeBlock(c.img.get(), m);
-            if (w.blocked()) head += w.why.isEmpty() || w.why == c.img->readOnlyWhy() ? ", read-only" : ", read-only: " + w.why;     // (the reading has said why)
-        }
-        line(head);
-        if (!i["title"].toString().isEmpty()) indented(QString("title: \"%1\"").arg(i["title"].toString()));
-        const qint64 total = qint64(i["total"].toDouble()), free = qint64(i["free"].toDouble());
-        indented(QString("%1 used, %2 free, %3 bytes").arg(total - free).arg(free).arg(total));
-    }
+    for (const QJsonValue &v : volumes) infoVolume(c, v.toObject());
 }
 
 bool cmdInfo(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
