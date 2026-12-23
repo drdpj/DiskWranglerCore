@@ -165,73 +165,84 @@ bool isGzip(const QByteArray &file) {
     return file.size() >= 3 && uchar(file.constData()[0]) == 0x1F && uchar(file.constData()[1]) == 0x8B && uchar(file.constData()[2]) == 8;
 }
 
+namespace {
+
+bool endsEarly(QString *err) { *err = "the compressed data ends early"; return false; }
+
+// A stored block: its length, the length's complement, the bytes.
+bool storedBlock(Bits &b, QByteArray *out, QString *err, qint64 maxOut) {
+    b.align();
+    if (b.pos + 4 > b.n) return endsEarly(err);
+    const int len = b.p[b.pos] | b.p[b.pos + 1] << 8, nlen = b.p[b.pos + 2] | b.p[b.pos + 3] << 8;
+    if (len != (~nlen & 0xFFFF)) { *err = "a stored block's length check is wrong"; return false; }
+    b.pos += 4;
+    if (b.pos + len > b.n) return endsEarly(err);
+    if (out->size() + len > maxOut) { *err = "unpacks to more than a tape could hold"; return false; }
+    out->append(reinterpret_cast<const char *>(b.p + b.pos), len);
+    b.pos += len;
+    return true;
+}
+
+// The codes a block of type 1 uses (RFC 1951 3.2.6).
+void fixedCodes(Huffman *lit, Huffman *dist) {
+    short l[288];
+    for (int i = 0; i < 288; ++i) l[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+    lit->build(l, 288);
+    short d[30];
+    for (short &x : d) x = 5;
+    dist->build(d, 30);
+}
+
+// n code lengths, themselves coded: a length, or a repeat of the one before (16) or of 0 (17, 18).
+bool codeLengths(Bits &b, const Huffman &code, int n, short *lengths, QString *err) {
+    for (int i = 0; i < n;) {
+        const int sym = code.decode(b);
+        if (sym < 0) { *err = b.past ? "the compressed data ends early" : "a bad code length"; return false; }
+        if (sym < 16) { lengths[i++] = short(sym); continue; }
+        if (sym == 16 && i == 0) { *err = "a repeat with nothing before it"; return false; }
+        const short v = sym == 16 ? lengths[i - 1] : short(0);
+        int rep = sym == 16 ? 3 + b.get(2) : sym == 17 ? 3 + b.get(3) : 11 + b.get(7);
+        if (i + rep > n) { *err = "too many code lengths"; return false; }
+        while (rep--) lengths[i++] = v;
+    }
+    return true;
+}
+
+// The codes a block of type 2 starts with (RFC 1951 3.2.7).
+bool dynamicCodes(Bits &b, Huffman *lit, Huffman *dist, QString *err) {
+    const int nlen = b.get(5) + 257, ndist = b.get(5) + 1, ncode = b.get(4) + 4;
+    if (b.past) return endsEarly(err);
+    if (nlen > 286 || ndist > 30) { *err = "a block with too many codes"; return false; }
+    static const short order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+    short lengths[320] = {};
+    for (int i = 0; i < ncode; ++i) lengths[order[i]] = short(b.get(3));
+    Huffman lencode;
+    if (!lencode.build(lengths, 19)) { *err = "a bad code-length table"; return false; }
+    if (!codeLengths(b, lencode, nlen + ndist, lengths, err)) return false;
+    if (lengths[256] == 0) { *err = "no end-of-block code"; return false; }
+    if (lit->build(lengths, nlen) && dist->build(lengths + nlen, ndist)) return true;
+    *err = "a bad code table";
+    return false;
+}
+
+} // namespace
+
 bool inflate(const QByteArray &in, qint64 *pos, QByteArray *out, QString *err, qint64 maxOut) {
     Bits b{reinterpret_cast<const uchar *>(in.constData()), in.size(), *pos};
     int last;
     do {
         last = b.get(1);
         const int type = b.get(2);
-        if (b.past) { *err = "the compressed data ends early"; return false; }
-        if (type == 0) {                                 // stored
-            b.align();
-            if (b.pos + 4 > b.n) { *err = "the compressed data ends early"; return false; }
-            const int len = uchar(in.constData()[b.pos]) | uchar(in.constData()[b.pos + 1]) << 8;
-            const int nlen = uchar(in.constData()[b.pos + 2]) | uchar(in.constData()[b.pos + 3]) << 8;
-            if (len != (~nlen & 0xFFFF)) { *err = "a stored block's length check is wrong"; return false; }
-            b.pos += 4;
-            if (b.pos + len > b.n) { *err = "the compressed data ends early"; return false; }
-            if (out->size() + len > maxOut) { *err = "unpacks to more than a tape could hold"; return false; }
-            out->append(in.constData() + b.pos, len);
-            b.pos += len;
-        } else if (type == 1) {                          // fixed codes
-            static Huffman lit, dist;
-            static bool made = false;
-            if (!made) {
-                short l[288];
-                for (int i = 0; i < 144; ++i) l[i] = 8;
-                for (int i = 144; i < 256; ++i) l[i] = 9;
-                for (int i = 256; i < 280; ++i) l[i] = 7;
-                for (int i = 280; i < 288; ++i) l[i] = 8;
-                lit.build(l, 288);
-                short d[30];
-                for (short &x : d) x = 5;
-                dist.build(d, 30);
-                made = true;
-            }
-            if (!codes(b, lit, dist, out, err, maxOut)) return false;
-        } else if (type == 2) {                          // dynamic codes
-            const int nlen = b.get(5) + 257, ndist = b.get(5) + 1, ncode = b.get(4) + 4;
-            if (b.past) { *err = "the compressed data ends early"; return false; }
-            if (nlen > 286 || ndist > 30) { *err = "a block with too many codes"; return false; }
-            static const short order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
-            short lengths[320] = {};
-            for (int i = 0; i < ncode; ++i) lengths[order[i]] = short(b.get(3));
-            Huffman lencode;
-            if (!lencode.build(lengths, 19)) { *err = "a bad code-length table"; return false; }
-            int i = 0;
-            while (i < nlen + ndist) {
-                int sym = lencode.decode(b);
-                if (sym < 0) { *err = b.past ? "the compressed data ends early" : "a bad code length"; return false; }
-                if (sym < 16) { lengths[i++] = short(sym); continue; }
-                short v = 0;
-                int rep;
-                if (sym == 16) {
-                    if (i == 0) { *err = "a repeat with nothing before it"; return false; }
-                    v = lengths[i - 1];
-                    rep = 3 + b.get(2);
-                } else if (sym == 17) rep = 3 + b.get(3);
-                else rep = 11 + b.get(7);
-                if (i + rep > nlen + ndist) { *err = "too many code lengths"; return false; }
-                while (rep--) lengths[i++] = v;
-            }
-            if (lengths[256] == 0) { *err = "no end-of-block code"; return false; }
-            Huffman lit, dist;
-            if (!lit.build(lengths, nlen) || !dist.build(lengths + nlen, ndist)) { *err = "a bad code table"; return false; }
-            if (!codes(b, lit, dist, out, err, maxOut)) return false;
-        } else {
-            *err = "a block of an unknown type";
-            return false;
+        if (b.past) return endsEarly(err);
+        if (type == 0) {
+            if (!storedBlock(b, out, err, maxOut)) return false;
+            continue;
         }
+        if (type > 2) { *err = "a block of an unknown type"; return false; }
+        Huffman lit, dist;
+        if (type == 1) fixedCodes(&lit, &dist);
+        else if (!dynamicCodes(b, &lit, &dist, err)) return false;
+        if (!codes(b, lit, dist, out, err, maxOut)) return false;
     } while (!last);
     *pos = b.pos;                                        // the rest of the last byte is padding
     return true;
