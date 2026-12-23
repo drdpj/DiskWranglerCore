@@ -41,7 +41,7 @@
 #include <diskwrangler/xfer/importer.h>
 #include <diskwrangler/xfer/retrofiles.h>
 
-#define DW_CORE_VERSION "1.15.0"      // the core tag this source is; raise it with every tag
+#define DW_CORE_VERSION "1.16.0"      // the core tag this source is; raise it with every tag
 
 namespace dw {
 namespace cli {

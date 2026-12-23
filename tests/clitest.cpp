@@ -254,7 +254,7 @@ int main(int argc, char **argv) {
     printf("usage, version, new\n");
     {
         Run r = dwcli({"--version"});
-        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.15.0)"), "--version: " + QString(r.out.trimmed()));
+        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.16.0)"), "--version: " + QString(r.out.trimmed()));
         r = dwcli({"rm", "--help"});
         CHECK(r.exit == 0 && r.out.startsWith("usage: clitest rm IMAGE PATH...") && r.out.contains("\noptions: -r, --recursive  --force\n"),
               "rm --help lists its options: " + QString(r.out));
@@ -398,7 +398,8 @@ int main(int argc, char **argv) {
         }
         const QString self = d + "/links/self";
         CHECK(QFile::link(img, self) &&
-                  dwcli({"convert", img, self, "--container=imd", "--replace"}).exit == 2 && QFileInfo(self).isSymLink(),
+                  dwcli({"convert", img, self, "--container=imd", "--replace"}).exit == 2 &&
+                  QFileInfo(self).isSymLink(),
               "convert onto a link to the image itself: refused as before");
         const QString folder = d + "/links/folder";
         CHECK(QDir().mkpath(d + "/afolder") && QFile::link(d + "/afolder", folder), "a link to a folder");
