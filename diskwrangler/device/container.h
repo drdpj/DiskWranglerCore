@@ -293,6 +293,8 @@ private:
     void index();                                        // fills m_cyls/m_heads, byId, the track lookup
     bool writeImd(QByteArray *out, QString *err) const;
     bool writeDsk(QByteArray *out, bool extended, QString *err) const;
+    bool patchDsk(QByteArray *out, QString *err) const;
+    bool writeExtendedDsk(QByteArray *out, QString *err) const;
     bool writeStandardDsk(QByteArray *out, QString *err) const;
     bool fitsByteIds(Kind as, QString *err) const;    // every track fits a file that gives sector IDs one byte
     bool writeRawFromTracks(QByteArray *out, QString *err) const;
