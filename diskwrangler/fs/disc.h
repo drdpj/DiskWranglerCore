@@ -116,6 +116,7 @@ public:
 private:
     Report validate(bool touchedOnly, QVector<Report> *perMount) const;
     bool reloadAll(QString *err);
+    bool stageWipe(const WipeOptions &o, const QVector<bool> &can, WipeResult *result, QString *err);
     device::Container *m_c = nullptr;
     device::Staged *m_s = nullptr;                   // m_c, or a tape
     QVector<Mount> m_mounts;

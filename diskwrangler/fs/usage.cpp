@@ -543,66 +543,122 @@ bool Disc::usage(UsageMap *out, QString *err) const {
     return true;
 }
 
+namespace {
+
+// Which volumes' free space may be cleared; the others are named in result->skipped, with the reason.
+QVector<bool> clearable(const QVector<Disc::Mount> &mounts, const std::function<bool(int, QString *)> &writable,
+                        WipeResult *result) {
+    QVector<bool> can(mounts.size(), false);
+    for (int m = 0; m < mounts.size(); ++m) {
+        const Disc::Mount &mt = mounts[m];
+        if (!mt.vol) continue;
+        QString why;
+        if (writable) {
+            can[m] = writable(m, &why);
+        } else {
+            can[m] = !mt.readOnly;
+            why = mt.readOnlyWhy.isEmpty() ? QString("read-only") : mt.readOnlyWhy;
+        }
+        if (can[m] && !mt.vol->hasUsage()) {
+            can[m] = false;
+            why = "no disc map for " + mt.vol->fsId().toUpper();
+        }
+        if (!can[m]) result->skipped << mt.label + ": " + (why.isEmpty() ? QString("read-only") : why);
+    }
+    return can;
+}
+
+// Fills the free sectors of the volumes that may be cleared (can), but for the bytes the map says to keep.
+class FreeSpaceFiller {
+public:
+    FreeSpaceFiller(device::Container *c, const UsageMap &map, const device::RawLayout &lay,
+                    const QVector<Disc::Mount> &mounts, const QVector<bool> &can, quint8 fill, WipeResult *result)
+        : m_c(c), m_map(map), m_lay(lay), m_io{c, &map, lay}, m_mounts(mounts), m_can(can), m_fill(fill),
+          m_result(result) {}
+    bool run(QString *err);
+
+private:
+    bool wanted(int i) const;
+    bool fill(int i, const QByteArray &d, QString *err);
+
+    device::Container *m_c;
+    const UsageMap &m_map;
+    const device::RawLayout m_lay;
+    const CellIo m_io;
+    const QVector<Disc::Mount> &m_mounts;
+    const QVector<bool> &m_can;
+    const quint8 m_fill;
+    WipeResult *m_result;
+};
+
+bool FreeSpaceFiller::wanted(int i) const {
+    const UsageCell &c = m_map.cells[i];
+    return useIsFree(c.use) && !c.bad && c.mount >= 0 && m_can[c.mount];
+}
+
+// d: what cell i holds now. A cell that holds the fill already isn't written.
+bool FreeSpaceFiller::fill(int i, const QByteArray &d, QString *err) {
+    const UsageCell &c = m_map.cells[i];
+    QByteArray w(d.size(), char(m_mounts[c.mount].vol->storedFill(m_fill)));
+    if (c.keep >= 0)
+        for (const auto &k : m_map.keeps.at(c.keep))
+            for (int b = qMax(0, k.first); b < qMin(k.second, d.size()); ++b) w[b] = d[b];
+    if (w == d) return true;
+    for (int b = 0; b < d.size(); ++b)
+        if (w[b] != d[b]) ++m_result->bytes;
+    ++m_result->sectors;
+    return m_io.write(i, w, err);
+}
+
+bool FreeSpaceFiller::run(QString *err) {
+    if (m_map.synthetic || m_c->kind() == device::Kind::Raw)
+        // a raw file's free sectors read a run at a time (as the map reads them); a write stages only its own
+        return forStoredRuns(m_c, m_map, m_lay, [this](int i) { return wanted(i); },
+                             [this, err](int i, const QByteArray &d) { return fill(i, d, err); });
+    for (int i = 0; i < m_map.cells.size(); ++i) {
+        if (!wanted(i)) continue;
+        QByteArray d;
+        if (!m_io.read(i, &d)) continue;
+        if (!fill(i, d, err)) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+// Stages the clearing: the free sectors of the volumes that may be cleared (can), and their deleted entries.
+bool Disc::stageWipe(const WipeOptions &o, const QVector<bool> &can, WipeResult *result, QString *err) {
+    UsageMap map;
+    if (!usage(&map, err)) return false;
+    device::RawLayout lay;
+    if (map.synthetic) lay = drawingLayout(*m_c, m_mapLayout);
+    if (!FreeSpaceFiller(m_c, map, lay, m_mounts, can, o.fill, result).run(err)) return false;
+    if (!o.deletedEntries) return true;
+    for (int m = 0; m < m_mounts.size(); ++m) {
+        if (!can[m]) continue;
+        QString why;
+        if (!m_mounts[m].vol->eraseDeleted(result, &why)) {
+            *err = m_mounts[m].label + ": " + why;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool Disc::wipe(const WipeOptions &o, WipeResult *result, QString *err, bool dryRun,
                 const std::function<bool(int, QString *)> &writable) {
     *result = WipeResult();
     if (!m_c) { *err = "a tape has no free space to clear"; return false; }
     if (!m_c->writable()) { *err = "the image is read-only"; return false; }
-    QVector<bool> can(m_mounts.size(), false);
-    for (int m = 0; m < m_mounts.size(); ++m) {
-        const Mount &mt = m_mounts[m];
-        if (!mt.vol) continue;
-        QString why;
-        if (writable) can[m] = writable(m, &why);
-        else { can[m] = !mt.readOnly; why = mt.readOnlyWhy.isEmpty() ? QString("read-only") : mt.readOnlyWhy; }
-        if (can[m] && !mt.vol->hasUsage()) { can[m] = false; why = "no disc map for " + mt.vol->fsId().toUpper(); }
-        if (!can[m]) result->skipped << mt.label + ": " + (why.isEmpty() ? QString("read-only") : why);
+    const QVector<bool> can = clearable(m_mounts, writable, result);
+    if (!can.contains(true)) {
+        *err = "nothing on the disc can be cleared (" + result->skipped.join("; ") + ")";
+        return false;
     }
-    if (!can.contains(true)) { *err = "nothing on the disc can be cleared (" + result->skipped.join("; ") + ")"; return false; }
 
     const std::shared_ptr<const void> before = m_s->stagedState();
-    auto run = [&](QString *e) {
-        UsageMap map;
-        if (!usage(&map, e)) return false;
-        device::RawLayout lay;
-        if (map.synthetic) lay = drawingLayout(*m_c, m_mapLayout);
-        const CellIo io{m_c, &map, lay};
-        auto want = [&](int i) {
-            const UsageCell &c = map.cells[i];
-            return useIsFree(c.use) && !c.bad && c.mount >= 0 && can[c.mount];
-        };
-        auto fill = [&](int i, const QByteArray &d) {
-            const UsageCell &c = map.cells[i];
-            QByteArray w(d.size(), char(m_mounts[c.mount].vol->storedFill(o.fill)));
-            if (c.keep >= 0)
-                for (const auto &k : map.keeps.at(c.keep))
-                    for (int b = qMax(0, k.first); b < qMin(k.second, d.size()); ++b) w[b] = d[b];
-            if (w == d) return true;
-            for (int b = 0; b < d.size(); ++b) if (w[b] != d[b]) ++result->bytes;
-            ++result->sectors;
-            return io.write(i, w, e);
-        };
-        if (map.synthetic || m_c->kind() == device::Kind::Raw) {
-            // a raw file's free sectors read a run at a time (as the map reads them); a write stages only its own
-            if (!forStoredRuns(m_c, map, lay, want, fill)) return false;
-        } else {
-            for (int i = 0; i < map.cells.size(); ++i) {
-                if (!want(i)) continue;
-                QByteArray d;
-                if (!io.read(i, &d)) continue;
-                if (!fill(i, d)) return false;
-            }
-        }
-        if (o.deletedEntries)
-            for (int m = 0; m < m_mounts.size(); ++m) {
-                if (!can[m]) continue;
-                QString ve;
-                if (!m_mounts[m].vol->eraseDeleted(result, &ve)) { *e = m_mounts[m].label + ": " + ve; return false; }
-            }
-        return true;
-    };
     QString e;
-    const bool ok = run(&e);
+    const bool ok = stageWipe(o, can, result, &e);
     if (!ok || dryRun) {
         m_s->restoreStaged(before);
         reloadAll(nullptr);
@@ -610,7 +666,12 @@ bool Disc::wipe(const WipeOptions &o, WipeResult *result, QString *err, bool dry
         return ok;
     }
     QString re;
-    if (!reloadAll(&re)) { m_s->restoreStaged(before); reloadAll(nullptr); *err = "reading the disc again failed: " + re; return false; }
+    if (!reloadAll(&re)) {
+        m_s->restoreStaged(before);
+        reloadAll(nullptr);
+        *err = "reading the disc again failed: " + re;
+        return false;
+    }
     return true;
 }
 
