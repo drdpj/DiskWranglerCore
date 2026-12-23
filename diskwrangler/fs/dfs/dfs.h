@@ -193,6 +193,7 @@ private:
     bool wr(quint32 n, const QByteArray &data, QString *err);
     bool load(QString *err);
     bool writeCatalogue(QString *err);
+    bool writeWatford(QByteArray s0, QByteArray s1, QString *err);
     bool canWrite(QString *err) const;                          // false ("image is read-only") on a read-only disc
     void placeWatford(int idx);                                 // choose the catalogue of a new file (m_files[idx])
     quint32 firstData() const { return m_watford ? 4 : 2; }    // the first sector after the catalogue(s)

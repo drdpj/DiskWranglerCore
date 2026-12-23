@@ -320,53 +320,56 @@ bool Disc::writeCatalogue(QString *err) {
     }
     m_cycle = bcdInc(m_cycle);
     s1[4] = char(m_cycle);
-    if (!m_watford) {
-        s1[6] = char(((m_boot & 3) << 4) | ((m_sectors >> 8) & 3));
-        s1[7] = char(m_sectors & 0xFF);
-        putEntries(s0, s1, m_files);
-        return wr(0, s0 + s1, err);
-    }
-    // Watford 62-file disc: each file stays in its own catalogue (placeWatford chose a new file's), and only a
-    // catalogue whose contents change is written, with its own cycle number counted on - as Watford's DFS does.
+    if (m_watford) return writeWatford(s0, s1, err);
+    s1[6] = char(((m_boot & 3) << 4) | ((m_sectors >> 8) & 3));
+    s1[7] = char(m_sectors & 0xFF);
+    putEntries(s0, s1, m_files);
+    return wr(0, s0 + s1, err);
+}
+
+// The size a Watford disc's first catalogue gives: the start of the second's lowest file (the true size while it has
+// none), so that Acorn DFS, which can't see those files, finds no room among them. Watford's DFS 1.44 and DDFS 1.54T set
+// it so on every save. Never below the top of the first catalogue's own files. cat1, cat2: in descending order.
+static quint32 watfordFirstSize(const QVector<File> &cat1, const QVector<File> &cat2, quint32 sectors) {
+    if (cat2.isEmpty()) return sectors;
+    quint32 size = cat2.last().start;
+    for (const File &f : cat1) size = qMax(size, f.start + f.sectors());
+    return size;
+}
+
+// Watford 62-file disc: each file stays in its own catalogue (placeWatford chose a new file's), and only a catalogue
+// whose contents change is written, with its own cycle number counted on - as Watford's DFS does. s0, s1: the first
+// catalogue's sectors with the title and the counted-on cycle in them.
+bool Disc::writeWatford(QByteArray s0, QByteArray s1, QString *err) {
     QVector<File> all = m_files;
     std::stable_sort(all.begin(), all.end(), [](const File &a, const File &b) { return a.start > b.start; });
     QVector<File> cat1, cat2;
     for (const File &f : all) (f.cat ? cat2 : cat1).append(f);
     if (m_guard) cat1.append(m_guardFile);
-    // The first catalogue's size is the start of the second's lowest file (the true size while it has none), so
-    // that Acorn DFS, which can't see those files, finds no room among them. Watford's DFS 1.44 and DDFS 1.54T set
-    // it so on every save. Never below the top of the first catalogue's own files.
-    quint32 size1 = m_sectors;
-    if (!cat2.isEmpty()) {
-        size1 = cat2.last().start;
-        for (const File &f : cat1) size1 = qMax(size1, f.start + f.sectors());
-    }
+    const quint32 size1 = watfordFirstSize(cat1, cat2, m_sectors);
     s1[6] = char(((m_boot & 3) << 4) | ((size1 >> 8) & 3));
     s1[7] = char(size1 & 0xFF);
     putEntries(s0, s1, cat1);
-    QByteArray s2(SectorSize, 0), s3(SectorSize, 0);
+
     QByteArray cur;
     if (!rd(0, 4, &cur, err)) return false;
+    QByteArray s2(SectorSize, 0), s3(SectorSize, 0);
     for (int i = 0; i < 8; ++i) s2[i] = char(0xAA);
     for (int i = 0; i < 4; ++i) s3[i] = cur[768 + i];        // whatever was there (zeros from Watford's *FORM)
     s3[4] = char(m_cycle2);
     s3[6] = char((m_s3b6 & ~3) | ((m_sectors >> 8) & 3));
     s3[7] = char(m_sectors & 0xFF);
     putEntries(s2, s3, cat2);
-    // s1 got the counted-on cycle above; compare the first catalogue as it would be without counting
+
+    // the first catalogue is compared as it would be without counting its cycle on
     QByteArray s1Same = s1;
     s1Same[4] = cur[256 + 4];
-    if (s0 + s1Same == cur.left(512)) {
-        m_cycle = quint8(cur[256 + 4]);
-    } else if (!wr(0, s0 + s1, err)) {
-        return false;
-    }
-    if (s2 + s3 != cur.mid(512, 512)) {
-        m_cycle2 = bcdInc(m_cycle2);
-        s3[4] = char(m_cycle2);
-        if (!wr(2, s2 + s3, err)) return false;
-    }
-    return true;
+    if (s0 + s1Same == cur.left(512)) m_cycle = quint8(cur[256 + 4]);
+    else if (!wr(0, s0 + s1, err)) return false;
+    if (s2 + s3 == cur.mid(512, 512)) return true;
+    m_cycle2 = bcdInc(m_cycle2);
+    s3[4] = char(m_cycle2);
+    return wr(2, s2 + s3, err);
 }
 
 // Watford's rule for a new file (DFS 1.44's save routine): it goes in the first catalogue unless it lies above the
