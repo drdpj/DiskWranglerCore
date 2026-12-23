@@ -100,70 +100,110 @@ int exitFor(const OpenOutcome &o) { return o.exitCode(); }
 
 } // namespace
 
-bool cmdNew(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
-    if (!c.g.diskdefs.isEmpty()) {
-        QString why;
-        QStringList warnings;
-        int code = ExitFailed;
-        const bool loaded = c.be()->loadDiskdefs(c.g.diskdefs, &warnings, &why, &code);
-        for (const QString &w : std::as_const(warnings)) c.warn(w);
-        if (!loaded) { c.fail(code, why); return false; }
+namespace {
+
+bool loadDiskdefs(Ctx &c) {
+    if (c.g.diskdefs.isEmpty()) return true;
+    QString why;
+    QStringList warnings;
+    int code = ExitFailed;
+    const bool loaded = c.be()->loadDiskdefs(c.g.diskdefs, &warnings, &why, &code);
+    for (const QString &w : std::as_const(warnings)) c.warn(w);
+    if (!loaded) c.fail(code, why);
+    return loaded;
+}
+
+// new --list: the formats a disc can be made in.
+void listFormats(Ctx &c, Result *res) {
+    const QJsonArray formats = c.be()->formats();
+    Result o;
+    o["formats"] = formats;
+    *res = o;
+    if (c.g.json || c.g.quiet) return;
+    for (const QJsonValue &v : formats) {
+        const QJsonObject f = v.toObject();
+        printf("%s\n", qPrintable((f.contains("id") ? f.value("id") : f.value("name")).toString()));
     }
-    if (p.has("list")) {
-        Result o;
-        o["formats"] = c.be()->formats();
-        *res = o;
-        if (!c.g.json && !c.g.quiet) {
-            const auto formats = c.be()->formats();
-            for (const QJsonValue &f : formats)
-                printf("%s\n", qPrintable(f.toObject().contains("id") ? f.toObject().value("id").toString() : f.toObject().value("name").toString()));
-        }
-        return true;
-    }
+}
+
+// new's options, from the command line; false if one is missing or wrong.
+bool newOptions(Ctx &c, const Parsed &p, const QStringList &pos, NewOptions *n) {
     if (pos.isEmpty()) { c.fail(ExitUsage, "new needs the file to make"); return false; }
-    const QString format = p.value("format", c.g.format);
-    if (format.isEmpty()) { c.fail(ExitUsage, "new needs --format (see new --list)"); return false; }
-    NewOptions n;
-    n.format = format;
-    n.title = p.value("title");
-    n.sides = c.g.sides;
-    n.container = p.value("container");
-    n.dosboot = p.value("dosboot");
-    n.label = p.value("label");
-    n.stamps = p.has("stamps");
-    n.separateSides = p.has("separate-sides");
-    n.track0 = p.value("track0");
-    if (!n.track0.isEmpty() && n.track0 != "own" && n.track0 != "padded") { c.fail(ExitUsage, "--track0 is own or padded"); return false; }
-    if (!n.sides.isEmpty() && n.sides != "interleaved" && n.sides != "sequential") { c.fail(ExitUsage, "--sides for new is interleaved or sequential"); return false; }
-    const QString file = pos[0];
-    if (hostNameTaken(file) && !p.has("replace")) { c.fail(ExitConflict, QString("%1 exists: use --replace").arg(file), file); return false; }
+    n->format = p.value("format", c.g.format);
+    if (n->format.isEmpty()) { c.fail(ExitUsage, "new needs --format (see new --list)"); return false; }
+    n->title = p.value("title");
+    n->sides = c.g.sides;
+    n->container = p.value("container");
+    n->dosboot = p.value("dosboot");
+    n->label = p.value("label");
+    n->stamps = p.has("stamps");
+    n->separateSides = p.has("separate-sides");
+    n->track0 = p.value("track0");
+    if (!n->track0.isEmpty() && n->track0 != "own" && n->track0 != "padded") {
+        c.fail(ExitUsage, "--track0 is own or padded");
+        return false;
+    }
+    if (!n->sides.isEmpty() && n->sides != "interleaved" && n->sides != "sequential") {
+        c.fail(ExitUsage, "--sides for new is interleaved or sequential");
+        return false;
+    }
+    return true;
+}
+
+// The image just made, opened again and checked. volumes: their names.
+bool checkNewImage(Ctx &c, const QString &file, const QString &format, QJsonArray *volumes) {
+    OpenOptions oo = c.openOptions();
+    oo.fs.clear();
+    if (c.app.options.contains("format-open")) oo.format = format;
+    const OpenOutcome out = c.be()->open(file, oo);
+    if (out.status != OpenOutcome::Ok) {
+        c.fail(exitFor(out), "the new image can't be opened again: " + out.message);
+        return false;
+    }
+    const fs::Report rep = out.image->disc().validateAll();
+    for (int i = 0; i < out.image->disc().mounts().size(); ++i) volumes->append(out.image->volName(i));
+    if (!rep.ok()) c.fail(ExitCheck, "the new image fails its check: " + rep.errors.join("; "));
+    return rep.ok();
+}
+
+// Made under a name of its own beside the file, checked, then moved into place (a dry run: removed).
+bool makeNewImage(Ctx &c, const QString &file, const NewOptions &n, QJsonArray *volumes) {
     const QString tmp = tempBeside(file, "dwnew");
     QString err;
     int code = ExitFailed;
-    if (!c.be()->create(tmp, n, &err, &code)) { QFile::remove(tmp); c.fail(code, err); return false; }
-    OpenOptions oo = c.openOptions();
-    oo.fs.clear();
-    if (c.app.options.contains("format-open")) oo.format = n.format;
-    OpenOutcome out = c.be()->open(tmp, oo);
-    if (out.status != OpenOutcome::Ok) { QFile::remove(tmp); c.fail(exitFor(out), "the new image can't be opened again: " + out.message); return false; }
-    const fs::Report rep = out.image->disc().validateAll();
-    QJsonArray vols;
-    for (int i = 0; i < out.image->disc().mounts().size(); ++i) vols.append(out.image->volName(i));
-    out.image.reset();
-    if (!rep.ok()) { QFile::remove(tmp); c.fail(ExitCheck, "the new image fails its check: " + rep.errors.join("; ")); return false; }
-    if (c.g.dryRun) QFile::remove(tmp);
-    else if (!moveOnto(tmp, file)) {
-        QFile::remove(tmp);
+    const bool made = c.be()->create(tmp, n, &err, &code);
+    if (!made) c.fail(code, err);
+    bool ok = made && checkNewImage(c, tmp, n.format, volumes);
+    if (ok && !c.g.dryRun) {
+        if (moveOnto(tmp, file)) return true;
         c.fail(ExitSave, QString("cannot write %1").arg(file), file);
+        ok = false;
+    }
+    QFile::remove(tmp);
+    return ok;
+}
+
+} // namespace
+
+bool cmdNew(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
+    if (!loadDiskdefs(c)) return false;
+    if (p.has("list")) { listFormats(c, res); return true; }
+    NewOptions n;
+    if (!newOptions(c, p, pos, &n)) return false;
+    const QString file = pos[0];
+    if (hostNameTaken(file) && !p.has("replace")) {
+        c.fail(ExitConflict, QString("%1 exists: use --replace").arg(file), file);
         return false;
     }
+    QJsonArray volumes;
+    if (!makeNewImage(c, file, n, &volumes)) return false;
     Change ch;
-    ch.op = "new"; ch.vol = QString(); ch.path = file; ch.note = format;
+    ch.op = "new"; ch.vol = QString(); ch.path = file; ch.note = n.format;
     c.changes.append(ch.json());
     Result o;
     o["file"] = file;
-    o["format"] = format;
-    o["volumes"] = vols;
+    o["format"] = n.format;
+    o["volumes"] = volumes;
     *res = o;
     if (!c.g.json && !c.g.quiet) printf("new %s\n", qPrintable(file));
     return true;
