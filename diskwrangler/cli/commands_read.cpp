@@ -139,7 +139,7 @@ void infoReading(Ctx &c, const QJsonObject &app, const QJsonObject &chosen, cons
 }
 
 void infoDefinition(const QJsonObject &app) {
-    const QString diskdef = app["format"].toObject()["diskdef"].toString();
+    const QString diskdef = app["format"].toObject().value("diskdef").toString();
     if (!app.contains("fromLibrary") || app["fromLibrary"].toBool() || diskdef.isEmpty()) return;
     line("definition:");
     const auto lines = diskdef.split('\n');
