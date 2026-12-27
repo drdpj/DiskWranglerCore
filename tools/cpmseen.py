@@ -137,19 +137,19 @@ class Reader:
             return {'ok': False, 'error': {'message': 'cpmdw gave no answer (%s)' % type(e).__name__}, 'result': {}}
 
     def layout(self, image):
-        """(format name or None, volumes, note, options that save working the format out again)"""
+        """(format name or None, volumes, note)"""
         answer = self.run('info', image)
         result = answer.get('result') or {}
         app = result.get('app') or {}
         if not answer.get('ok') or app.get('kind') not in ('cpm', 'torch'):
-            return None, [], 'not recognised as CP/M', []
+            return None, [], 'not recognised as CP/M'
         name = (app.get('format') or {}).get('name')
         if app.get('confidence') != 'high':
-            return name, [], 'the layout is uncertain, so its files are not compared', []
+            return name, [], 'the layout is uncertain, so its files are not compared'
         volumes = [v['vol'] for v in result.get('volumes') or []]
         if app.get('fromLibrary') and name:
-            return name, volumes, None, ['--format=' + name]
-        return 'custom', volumes, 'the layout was worked out, not a known one: its files may be wrong', []
+            return name, volumes, None
+        return 'custom', volumes, 'the layout was worked out, not a known one: its files may be wrong'
 
     def extract(self, options, image, to):
         """Extracts every file it can into to, a folder for each user; returns the names of the others."""
@@ -173,12 +173,13 @@ class Reader:
 
     def files(self, image, folder):
         """(format, note, [(volume, name, size, checksum)]) of an image, using an empty folder"""
-        name, volumes, note, options = self.layout(image)
+        name, volumes, note = self.layout(image)
         found = []
         for number, volume in enumerate(volumes):
             to = os.path.join(folder, 'side%d' % number)
             os.mkdir(to)
-            lost = self.extract(options + (['--vol=' + volume] if len(volumes) > 1 else []), image, to)
+            # Not with --format to save time: that leaves out the order of the sides that was found in a raw image.
+            lost = self.extract(['--vol=' + volume] if len(volumes) > 1 else [], image, to)
             if lost:
                 note = 'not every file could be read: ' + ', '.join(lost)
             for path in files_under(to):

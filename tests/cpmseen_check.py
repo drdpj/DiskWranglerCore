@@ -43,13 +43,13 @@ class Bench:
         images = json.loads(self.tool('check', '--json', *paths, status=status)[0])['images']
         return {os.path.basename(i['path']): i for i in images}
 
-    def disc(self, path, files, *options):
-        subprocess.run([self.cpmdw, 'new', path, '--format=rm-sd', *options], check=True, stdout=subprocess.DEVNULL)
+    def disc(self, path, files, form='--format=rm-sd'):
+        subprocess.run([self.cpmdw, 'new', path, form], check=True, stdout=subprocess.DEVNULL)
         for name, data in files.items():
             host = self.at('host', name)
             with open(host, 'wb') as f:
                 f.write(data)
-            subprocess.run([self.cpmdw, 'put', path, host, '/'], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([self.cpmdw, 'put', path, form, host, '/'], check=True, stdout=subprocess.DEVNULL)
         return path
 
 
@@ -101,6 +101,17 @@ def test_verdicts(b):
     expect('listing', 'new:' in shown and 'THREE.TXT' in shown and '1 of 2 files seen' in shown, True)
 
 
+def test_side_order(b):
+    """A raw image with side 1 after side 0, which only detection can tell: the files must still be found."""
+    files = {'F%d.TXT' % n: b'file %d\r\n' % n * 60 for n in range(12)}
+    mixed = b.disc(b.at('sides', 'mixed.dsd'), files, '--format=acorn-z80')
+    data, track = read(mixed), 10 * 256
+    tracks = [data[i:i + track] for i in range(0, len(data), track)]
+    write(b.at('sides', 'after.dsd'), b''.join(tracks[0::2] + tracks[1::2]))
+    got = b.check(b.at('sides'))
+    expect('files, either side order', [got[n].get('files') for n in ('mixed.dsd', 'after.dsd')], [12, 12])
+
+
 def test_database(b):
     before = {p: read(os.path.join(b.at('new', ''), p)) for p in os.listdir(b.at('new', ''))}
     expect('nothing to do again', b.tool('add', b.at('have'))[0], '0 images added or updated.\n')
@@ -142,6 +153,7 @@ def main():
         make(b)
         expect('add', b.tool('add', b.at('have'))[0], '1 image added or updated.\n')
         test_verdicts(b)
+        test_side_order(b)
         test_database(b)
         if os.name == 'posix':
             test_new_reader(b)
