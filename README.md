@@ -63,9 +63,9 @@ to write a `Backend`. The CI scripts find the `*dw.pro`, build it and ship it wi
 | `diskwrangler/cli/` | the command-line layer: `Backend`, `OpenedImage` and `runCli` (`cli.h`), the argument and script parser, the JSON output and exit codes, `cli.cpp` (the command table, help, `script`, `runCli`) and the commands by what they work on: `commands_read.cpp` (info, check, ls), `commands_files.cpp` (get, put, rm, mkdir, mv, attr, undelete), `commands_disc.cpp` (new, convert, copy, title, boot, map, wipe), with what they share in `context.cpp` (`context.h` is private) (QtCore only) |
 | `diskwrangler/app/handoff.h`, `ui/handoffdialog.h` | opening an image another program of the family owns: finding and starting it, the messages, and the question when two readings are equally likely |
 | `ci/` | the build, licence-collecting, `.deb`, Windows installer and complete-source-archive scripts the programs' workflows run as `core/ci/...`; they also build and ship each program's console program (`AppRun.in` is the AppImage's start script for it) and its manual page (`check-manpage.sh` checks the page against the program); and the code checks (`lint.sh`: compiler warnings, clazy, functions over 100 lines), run here and in the programs' workflows |
-| `tools/` | stand-alone scripts for people using the programs: `fix_imd_header.py` (see Tools below) |
+| `tools/` | stand-alone scripts for people using the programs: `fix_imd_header.py` and `cpmseen.py` (see Tools below) |
 | `docs/` | the guide to writing a program on the core (`guide.md`); the design and its amendments; building and releasing; the command-line programs (`cli.md`); the retro-files drag format |
-| `tests/` | `settingstest`, `xfertest` (names, retro-files round trips, policy hooks), `uitest` (helpers, viewers, the dialog, the window kit and its import session on `tests/memvolume.h`), `devicetest` (containers, staging, `Linear`, the checked save), `volumetest` (`Volume`, `Disc` transactions, detection by tiers, on a toy filesystem), `moduletest` (the DFS and FAT modules, with their path syntax), `usagetest` (the disc map, clearing unused space and undelete, on DFS and FAT discs), `fatundelete` (`tests/fat_undelete_check.py`: FAT undelete against an independent reader and mtools), `importtest` (the `Importer`), `tapetest` (the tape layer), `tapecheck` (`tests/tape_check.py` reads the same tapes independently) and `clitest` (argument and script parsing, paths, the `Importer`, the JSON encodings): `cmake -S . -B build && cmake --build build && ctest --test-dir build`, or the qmake `tests/*.pro` |
+| `tests/` | `settingstest`, `xfertest` (names, retro-files round trips, policy hooks), `uitest` (helpers, viewers, the dialog, the window kit and its import session on `tests/memvolume.h`), `devicetest` (containers, staging, `Linear`, the checked save), `volumetest` (`Volume`, `Disc` transactions, detection by tiers, on a toy filesystem), `moduletest` (the DFS and FAT modules, with their path syntax), `usagetest` (the disc map, clearing unused space and undelete, on DFS and FAT discs), `fatundelete` (`tests/fat_undelete_check.py`: FAT undelete against an independent reader and mtools), `importtest` (the `Importer`), `tapetest` (the tape layer), `tapecheck` (`tests/tape_check.py` reads the same tapes independently), `tests/cpmseen_check.py CPMDW` (`tools/cpmseen.py`, run by hand: it needs a `cpmdw`) and `clitest` (argument and script parsing, paths, the `Importer`, the JSON encodings): `cmake -S . -B build && cmake --build build && ctest --test-dir build`, or the qmake `tests/*.pro` |
 
 ## Tools
 `tools/fix_imd_header.py` (Python 3, nothing else needed) repairs ImageDisk files that other programs wrote slightly
@@ -82,6 +82,21 @@ python3 tools/fix_imd_header.py broken.imd        # fix it, keeping the original
 ```
 
 It only changes a file that is otherwise whole ImageDisk, and leaves anything else alone with a message.
+
+`tools/cpmseen.py` (Python 3.8 or later, and `cpmdw` from
+[CP/M Disk Wrangler](https://github.com/drdpj/CPMDiskWrangler/releases)) tells you whether you already have a CP/M disc. It
+keeps a database of checksums: of each image, of its sectors, and of every file on it. So it knows a disc again when it has been
+imaged twice, or turned from TeleDisk into ImageDisk, and it shows which files on a disc are new to you.
+
+```
+python3 tools/cpmseen.py add ~/discs                 # remember a collection
+python3 tools/cpmseen.py check ~/Downloads/new       # what of this is new?
+python3 tools/cpmseen.py check --files disc.imd      # and which files on this disc?
+python3 tools/cpmseen.py find WS.COM                 # where is it?
+```
+
+It never writes to an image. Running `add` again after installing a new `cpmdw` reads the discs again, as it may know more
+formats. The database is only on your computer; it holds the full paths of your images. `--help` has the rest.
 
 ## Versions
 Semantic-version tags; a program pins one tag through its submodule. Since 1.0.0 the interfaces are settled: a new
