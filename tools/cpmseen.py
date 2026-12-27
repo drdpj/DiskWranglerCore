@@ -151,6 +151,26 @@ class Reader:
             return name, volumes, None, ['--format=' + name]
         return 'custom', volumes, 'the layout was worked out, not a known one: its files may be wrong', []
 
+    def extract(self, options, image, to):
+        """Extracts every file it can into to, a folder for each user; returns the names of the others."""
+        if self.run(*options, 'get', image, '/', to, '--user-folders=off').get('ok'):
+            return []
+        # One file that can't be read stops the whole of that, so take them one at a time.
+        entries = (self.run(*options, 'ls', '-R', image).get('result') or {}).get('entries') or []
+        lost = []
+        for number, entry in enumerate(e for e in entries if e['kind'] == 'file'):
+            alone = os.path.join(to, 'alone%d' % number)
+            os.mkdir(alone)
+            if self.run(*options, 'get', image, entry['display'], alone).get('ok'):
+                user = os.path.join(to, entry['path'][0].replace(' ', ''))
+                os.makedirs(user, exist_ok=True)
+                for path in list(files_under(alone)):
+                    os.replace(path, os.path.join(user, os.path.basename(path).upper()))
+            else:
+                lost.append(entry['display'])
+            shutil.rmtree(alone)
+        return lost
+
     def files(self, image, folder):
         """(format, note, [(volume, name, size, checksum)]) of an image, using an empty folder"""
         name, volumes, note, options = self.layout(image)
@@ -158,10 +178,9 @@ class Reader:
         for number, volume in enumerate(volumes):
             to = os.path.join(folder, 'side%d' % number)
             os.mkdir(to)
-            answer = self.run(*options, *(['--vol=' + volume] if len(volumes) > 1 else []), 'get', image, '/', to,
-                              '--user-folders=off')               # (/ gives a folder for each user anyway)
-            if not answer.get('ok'):
-                note = 'not every file could be read: %s' % (answer.get('error') or {}).get('message')
+            lost = self.extract(options + (['--vol=' + volume] if len(volumes) > 1 else []), image, to)
+            if lost:
+                note = 'not every file could be read: ' + ', '.join(lost)
             for path in files_under(to):
                 with open(path, 'rb') as f:
                     data = f.read()
@@ -459,7 +478,9 @@ def stats(db, path, reader):
     print('cpmdw:    %s' % (reader.version or 'not found: files on the discs are not compared'))
     print_rows(db.execute('select count(*),note from image where note is not null and note not like ? group by note '
                           'order by 1 desc', ('not every file%',)), '%6d  %s')
-    print('%6d  not every file could be read' % one("select count(*) from image where note like 'not every file%'"))
+    damaged = one("select count(*) from image where note like 'not every file%'")
+    if damaged:
+        print('%6d  not every file could be read' % damaged)
 
 
 # ---- the command line -------------------------------------------------------------------------------------------

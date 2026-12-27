@@ -76,6 +76,8 @@ def make(b):
     b.disc(b.at('new', 'part.imd'), {'ONE.TXT': one, 'THREE.TXT': three})
     b.disc(b.at('new', 'other.imd'), {'THREE.TXT': three})
     shutil.copy(b.at('new', 'other.imd'), b.at('new', 'other2.imd'))
+    whole = b'\x01' + (three + two)[:128]                            # a sector of THREE.TXT, recorded as lost
+    write(b.at('new', 'lost.imd'), read(b.at('new', 'part.imd')).replace(whole, b'\x00', 1))
     b.disc(b.at('new', 'blank.imd'), {})
     write(b.at('new', 'junk.imd'), b'not a disc at all')
     write(b.at('new', 'broken.zip'), b'not a zip')
@@ -88,10 +90,13 @@ def test_verdicts(b):
     got = b.check(b.at('new'), status=1)                            # 1: broken.zip can't be read
     wanted = {'copy.imd': 'SEEN', 'comment.imd': 'SECTORS', 'dumpfloppy.imd': 'SECTORS', 'moved.imd': 'FILES',
               'part.imd': 'PART', 'other.imd': 'NEW', 'other2.imd': 'REPEAT', 'blank.imd': 'NEW', 'junk.imd': 'NEW',
-              'discs.zip': 'NEW', 'z.imd': 'SEEN'}
+              'lost.imd': 'FILES', 'discs.zip': 'NEW', 'z.imd': 'SEEN'}
     expect('verdicts', {k: v['verdict'] for k, v in got.items()}, wanted)
     part = got['part.imd']
     expect('part', (part['files'], part['seen'], [n[1] for n in part['new']]), (2, 1, ['user0/THREE.TXT']))
+    lost = got['lost.imd']
+    expect('the files beside a lost one', (lost['files'], lost['seen']), (1, 1))
+    expect('the lost one named', '0:THREE.TXT' in (lost['note'] or ''), True)
     shown = b.tool('check', '--files', b.at('new', 'part.imd'))[0]
     expect('listing', 'new:' in shown and 'THREE.TXT' in shown and '1 of 2 files seen' in shown, True)
 
