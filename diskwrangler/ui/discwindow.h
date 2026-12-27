@@ -186,8 +186,10 @@ public:
     // canRemove's included) none.
     bool deleteFiles(const QVector<Item> &items, QString *err);
     // The files as transfer items (Volume::read; names, hostName, dates and toRetroIn attributes as the volume gives
-    // them). A folder is an item with its contents as kids, in the volume's order.
-    bool exportItems(const QVector<Item> &items, QVector<TransferItem> *out, QString *err) const;
+    // them). A folder is an item with its contents as kids, in the volume's order. The first that can't be read ends it
+    // (err); with unread given it is left out instead, noted there ("<path>: <why>"), and the rest is still read.
+    bool exportItems(const QVector<Item> &items, QVector<TransferItem> *out, QString *err,
+                     QStringList *unread = nullptr) const;
     // Extract without its questions (the folder, files to overwrite): the files written into dir by the program's
     // HostPolicy, over any of the same names. false: they couldn't be read (err); otherwise the files that couldn't be
     // written are in *errors, the rest are written, and *json gets the retro-files items (makeJson turns them into the
@@ -497,7 +499,8 @@ private:
     QAction *makeAction(Act a);
     void showContextMenu(const QPoint &pos);
     void updateTabs();
-    bool exportEntry(const fs::Volume *v, const fs::Path &path, const fs::Entry &e, TransferItem *t, QString *err, int depth) const;
+    bool exportEntry(const fs::Volume *v, const fs::Path &path, const fs::Entry &e, TransferItem *t, QString *err,
+                     int depth, QStringList *unread) const;
     void updateDiscMap();
     bool discMapAvailable(bool forWriting) const;
     void undeleteFromMap(int owner);

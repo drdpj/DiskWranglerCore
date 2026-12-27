@@ -81,6 +81,17 @@ public:
     }
 };
 
+// A disc with damaged files: the ones named BAD something can't be read.
+class DamagedVolume : public fat::FsVolume {
+public:
+    using fat::FsVolume::FsVolume;
+    bool read(const fs::Path &p, QByteArray *out, QString *err) const override {
+        if (!p.name().startsWith("BAD")) return fat::FsVolume::read(p, out, err);
+        *err = "a sector is lost";
+        return false;
+    }
+};
+
 // As a tape may name its files: by their place in the list (F1, F2, F3 for A.TXT, B.TXT, C.TXT), so removing one
 // renames the ones after it.
 class SeqVolume : public fat::FsVolume {
@@ -108,7 +119,7 @@ private:
 };
 
 // The image's behaviour is chosen by the second suffix of its file name: x.odd.img, x.ro.img (the mount is read-only),
-// x.label.img and x.seq.img (a tape's ways: labels; names that follow the order), x.whole.img (the whole image is,
+// x.damaged.img (files that can't be read), x.label.img and x.seq.img (a tape's ways: labels; names that follow the order), x.whole.img (the whole image is,
 // with a reason that says what to do), x.sdet.img / x.sasm.img / x.sfor.img (a double-sided disc whose side order was
 // detected, assumed or forced) and x.cpm.img (the app() cpmdw gives for a layout that is not in the library).
 class TestImage : public cli::OpenedImage {
@@ -127,6 +138,7 @@ public:
         d.setContainer(&c);
         std::shared_ptr<fs::Volume> vol = mode == "recsize" ? std::make_shared<PlainSizeVolume>(fv) : mode == "odd" ? std::make_shared<OddVolume>(fv)
                                         : mode == "label" ? std::make_shared<LabelVolume>(fv) : mode == "seq" ? std::make_shared<SeqVolume>(fv)
+                                        : mode == "damaged" ? std::make_shared<DamagedVolume>(fv)
                                         : std::make_shared<fat::FsVolume>(fv);
         const bool ro = mode == "ro" || mode == "whole" || mode == "cpm";
         d.addMount({"DOS", vol, ro, mode == "ro" ? QString("reason of the volume") : ro ? readOnlyWhy() : QString()});
@@ -254,7 +266,7 @@ int main(int argc, char **argv) {
     printf("usage, version, new\n");
     {
         Run r = dwcli({"--version"});
-        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.17.0)"), "--version: " + QString(r.out.trimmed()));
+        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.18.0)"), "--version: " + QString(r.out.trimmed()));
         r = dwcli({"rm", "--help"});
         CHECK(r.exit == 0 && r.out.startsWith("usage: clitest rm IMAGE PATH...") && r.out.contains("\noptions: -r, --recursive  --force\n"),
               "rm --help lists its options: " + QString(r.out));
@@ -320,6 +332,37 @@ int main(int argc, char **argv) {
         CHECK(r.exit == 0 && r.out == "hello\r\n", "get to - writes the bytes to stdout");
         r = dwcli({"get", img, "NOPE.TXT", d + "/out"});
         CHECK(r.exit == 3, "get of a missing file: exit 3");
+    }
+
+    printf("get from a disc with files that can't be read: the others, and which weren't\n");
+    {
+        const QString disc = d + "/x.damaged.img", h = d + "/dmg", to = d + "/dmgout";
+        QDir().mkpath(h + "/sub");
+        for (const char *n : {"good.txt", "bad.txt", "more.txt", "sub/bad2.txt", "sub/fine.txt"})
+            spit(h + "/" + n, QByteArray("text of ") + n);
+        CHECK(dwcli({"new", disc, "--format=pc720"}).exit == 0 &&
+                  dwcli({"put", disc, h + "/good.txt", h + "/bad.txt", h + "/more.txt", h + "/sub", "/"}).exit == 0,
+              "a disc with five files, two of them damaged");
+        Run r = dwcli({"--json", "get", disc, "*", to});
+        const QJsonArray unread = r.json["result"].toObject().value("unread").toArray();
+        CHECK(r.exit == 1 && r.json["ok"] == false && r.json["error"].toObject().value("message").toString() ==
+                  "2 files could not be read; the rest were extracted", "exit 1, and how many: " + QString(r.err));
+        CHECK(unread.size() == 2 && unread[0].toObject().value("message").toString().contains("a sector is lost") &&
+                  r.json["warnings"].toArray().size() == 2, "each is named with the reason");
+        CHECK(slurp(to + "/GOOD.TXT") == "text of good.txt" && slurp(to + "/MORE.TXT") == "text of more.txt" &&
+                  slurp(to + "/SUB/FINE.TXT") == "text of sub/fine.txt", "the others are written, in folders too");
+        CHECK(!QFileInfo::exists(to + "/BAD.TXT") && !QFileInfo::exists(to + "/SUB/BAD2.TXT"),
+              "nothing is written for the damaged ones");
+        r = dwcli({"get", disc, "BAD.TXT", d + "/dmgnone"});
+        CHECK(r.exit == 1 && r.err.contains("a sector is lost") && !QFileInfo::exists(d + "/dmgnone"),
+              "only a damaged file asked for: its own error, and no folder made");
+        r = dwcli({"get", disc, "BAD.TXT", "-"});
+        CHECK(r.exit == 1 && r.out.isEmpty() && r.err.contains("a sector is lost"), "nor anything to standard output");
+        r = dwcli({"copy", disc, img, "*"});
+        CHECK(r.exit == 1 && !dwcli({"ls", img}).out.contains("MORE.TXT"), "copy still copies all or nothing");
+        r = dwcli({"--json", "get", disc, "GOOD.TXT", d + "/dmgone"});
+        CHECK(r.exit == 0 && !r.json["result"].toObject().contains("unread"),
+              "no word of it when every file asked for is read");
     }
 
 #ifndef Q_OS_WIN

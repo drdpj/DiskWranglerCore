@@ -158,6 +158,10 @@ public:
     Container(const Container &o);
     Container &operator=(const Container &o);
 
+    // Whether side 1 holds the same data as side 0, sector for sector. Sectors that can't be read, or that one side
+    // lacks, don't count, and there must be more than blank ones (one byte repeated).
+    bool sidesAreTheSame() const;
+
     // Opens any supported container. A raw image has no tracks until setRawLayout() is called (detection does
     // that); its bytes as stored are always available. err is set on failure.
     bool open(const QString &path, QString *err);

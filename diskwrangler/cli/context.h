@@ -113,8 +113,11 @@ Change makeChange(const QString &op, const VolRef &r, const QString &path, const
 
 // ---------------------------------------------------------------------------------------------- files out and in
 
-bool exportItem(Ctx &c, const VolRef &r, const Path &dir, const fs::Entry &e, TransferItem *out);
-bool exportNode(Ctx &c, const VolRef &r, const Path &p, QVector<TransferItem> *out);
+// unread given: a file or folder that can't be read is left out, its error noted there, and the rest is still read.
+// Without it the first one is the command's failure.
+bool exportItem(Ctx &c, const VolRef &r, const Path &dir, const fs::Entry &e, TransferItem *out,
+                QVector<Error> *unread = nullptr);
+bool exportNode(Ctx &c, const VolRef &r, const Path &p, QVector<TransferItem> *out, QVector<Error> *unread = nullptr);
 bool lettersOption(Ctx &c, const Parsed &p, ImportOptions *o);
 bool runImport(Ctx &c, const VolRef &dest, QVector<TransferItem> &items, const QStringList &froms, const Path &dir,
                const ImportOptions &io, Result *res);

@@ -113,7 +113,9 @@ private:
         return m_c->writeStored(0, d, err);
     }
     device::Container *m_c;
+public:
     QVector<F> m_files;
+private:
     ToyNames m_names;
 };
 
@@ -148,6 +150,39 @@ int main(int argc, char **argv) {
         CHECK(p.parts == QStringList({"Games", "Elite"}) && p.name() == "Elite", "fromString drops empty parts");
         CHECK(p.parent() == Path::fromString("Games") && p.parent().parent().isRoot() && Path().parent().isRoot(), "parent");
         CHECK(Path().child("A").child("B").toString() == "A/B" && p.toString('.') == "Games.Elite", "child, toString");
+    }
+
+    printf("both sides of a disc the same\n");
+    {
+        // 64K as 2 sides of 16 cylinders of 8 x 256, side 1 a copy of side 0
+        QByteArray image;
+        for (int c = 0; c < 16; ++c) {
+            const QByteArray t = c < 3 ? QByteArray(2048, char('a' + c)).replace(5, 1, "!")
+                                       : QByteArray(2048, char(0xE5));
+            image += t + t;
+        }
+        const auto warning = [&](QByteArray bytes, int heads, bool files) {
+            { QFile f(d + "/sides.img"); openOrStop(f, QIODevice::WriteOnly); f.write(bytes); }
+            device::Container c;
+            device::RawLayout l;
+            l.seclen = 256; l.sectrk = 8; l.heads = heads; l.cyls = 32 / heads;
+            CHECK(c.open(d + "/sides.img", &err) && c.setRawLayout(l, &err), "open: " + err);
+            auto toy = std::make_shared<Toy>(&c);
+            if (files) toy->m_files << Toy::F{"ONE", 1, 10, false};
+            Disc disc(&c);
+            disc.addMount({"toy", toy});
+            const QString said = disc.sameSidesWarning();
+            CHECK(disc.validateAll().info.contains(said) != said.isEmpty(), "Check says it too");
+            return said;
+        };
+        CHECK(warning(image, 2, true).contains("both sides hold the same data"),
+              "said of a disc whose sides are the same");
+        CHECK(warning(image, 2, false).isEmpty(), "not of one without files (a formatted disc)");
+        CHECK(warning(image, 1, true).isEmpty(), "nor of a one-sided one");
+        QByteArray other = image;
+        other[2048 * 5 + 700] = 'z';
+        CHECK(warning(other, 2, true).isEmpty(), "nor when one byte of one sector differs");
+        CHECK(warning(QByteArray(65536, char(0xE5)), 2, true).isEmpty(), "nor when every sector is blank");
     }
 
     printf("a volume in a Disc: transactions\n");

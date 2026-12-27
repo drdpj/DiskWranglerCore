@@ -194,8 +194,17 @@ Change makeChange(const QString &op, const VolRef &r, const QString &path, const
     return c;
 }
 
+// Whether what has just failed to be read is only to be noted.
+static bool noted(Ctx &c, QVector<Error> *unread) {
+    if (!unread || c.err.code != ExitFailed) return false;
+    unread->append(c.err);
+    c.err = Error();
+    return true;
+}
+
 // An item (with its kids) for a node, as a copy or an extract carries it.
-bool exportItem(Ctx &c, const VolRef &r, const Path &dir, const fs::Entry &e, TransferItem *out) {
+bool exportItem(Ctx &c, const VolRef &r, const Path &dir, const fs::Entry &e, TransferItem *out,
+                QVector<Error> *unread) {
     const Path p = dir.child(e.name);
     TransferItem t;
     t.name = r.v->transferName(e);
@@ -212,8 +221,8 @@ bool exportItem(Ctx &c, const VolRef &r, const Path &dir, const fs::Entry &e, Tr
         if (!r.v->list(p, &l, &why)) { c.fail(ExitFailed, QString("%1: %2").arg(r.v->displayPath(p), why), r.v->displayPath(p)); return false; }
         for (const fs::Entry &k : std::as_const(l)) {
             TransferItem kid;
-            if (!exportItem(c, r, p, k, &kid)) return false;
-            t.kids.append(kid);
+            if (exportItem(c, r, p, k, &kid, unread)) t.kids.append(kid);
+            else if (!noted(c, unread)) return false;
         }
     } else if (!r.v->read(p, &t.data, &why)) {
         c.fail(ExitFailed, QString("%1: %2").arg(r.v->displayPath(p), why), r.v->displayPath(p));
@@ -225,21 +234,21 @@ bool exportItem(Ctx &c, const VolRef &r, const Path &dir, const fs::Entry &e, Tr
 
 namespace {
 
-bool exportPath(Ctx &c, const VolRef &r, const Path &p, TransferItem *out) {
+bool exportPath(Ctx &c, const VolRef &r, const Path &p, TransferItem *out, QVector<Error> *unread) {
     fs::Entry e;
     QString why;
     if (!statNode(r, p, &e, &why)) { c.fail(ExitNotFound, QString("%1: not found").arg(r.v->displayPath(p))); return false; }
     if (p.isRoot()) e.name = QString();
-    return exportItem(c, r, p.parent(), e, out);
+    return exportItem(c, r, p.parent(), e, out, unread);
 }
 
 } // namespace
 
 // The root as a path to extract or copy is everything in it (its entries, not an unnamed folder).
-bool exportNode(Ctx &c, const VolRef &r, const Path &p, QVector<TransferItem> *out) {
+bool exportNode(Ctx &c, const VolRef &r, const Path &p, QVector<TransferItem> *out, QVector<Error> *unread) {
     if (!p.isRoot()) {
         TransferItem t;
-        if (!exportPath(c, r, p, &t)) return false;
+        if (!exportPath(c, r, p, &t, unread)) return noted(c, unread);
         out->append(t);
         return true;
     }
@@ -248,8 +257,8 @@ bool exportNode(Ctx &c, const VolRef &r, const Path &p, QVector<TransferItem> *o
     if (!r.v->list(Path(), &l, &why)) { c.fail(ExitFailed, why); return false; }
     for (const fs::Entry &e : std::as_const(l)) {
         TransferItem t;
-        if (!exportItem(c, r, Path(), e, &t)) return false;
-        out->append(t);
+        if (exportItem(c, r, Path(), e, &t, unread)) out->append(t);
+        else if (!noted(c, unread)) return false;
     }
     return true;
 }

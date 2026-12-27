@@ -73,13 +73,13 @@ QHash<QString, QString> writtenFrom(const QVector<TransferItem> &items, const QJ
     return from;
 }
 
-// The files get was asked for, as items.
-bool getItems(Ctx &c, const VolRef &r, const QStringList &paths, QVector<TransferItem> *items) {
+// The files get was asked for, as items; unread: the ones that can't be read (exportItem).
+bool getItems(Ctx &c, const VolRef &r, const QStringList &paths, QVector<TransferItem> *items, QVector<Error> *unread) {
     for (const QString &path : paths) {
         QVector<Path> nodes;
         if (!expandPaths(c, r, path, PathUse::Read, &nodes)) return false;
         for (const Path &n : std::as_const(nodes))
-            if (!exportNode(c, r, n, items)) return false;
+            if (!exportNode(c, r, n, items, unread)) return false;
     }
     return true;
 }
@@ -252,16 +252,39 @@ bool writeManifest(Ctx &c, const VolRef &r, const StagedFiles &s, const QString 
     return false;
 }
 
+QJsonArray unreadJson(const QVector<Error> &unread) {
+    QJsonArray a;
+    for (const Error &e : unread) a.append(QJsonObject{{"path", e.path}, {"message", e.message}});
+    return a;
+}
+
+// The files that couldn't be read, once the others are written: each a warning, and the command fails. (Nothing to
+// write at all: that is the failure, as for one file.)
+bool reportUnread(Ctx &c, const QVector<Error> &unread) {
+    if (unread.isEmpty()) return true;
+    for (const Error &e : unread) c.warn(e.message);
+    const int n = unread.size();
+    c.fail(ExitFailed, QString("%1 file%2 could not be read; the rest were extracted").arg(n).arg(n == 1 ? "" : "s"));
+    return false;
+}
+
 } // namespace
 
 bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     VolRef r;
     if (!resolveVol(c, c.img.get(), p.value("vol", c.g.vol), false, &r)) return false;
     QVector<TransferItem> items;
-    if (!getItems(c, r, pos.mid(0, pos.size() - 1), &items)) return false;
-    if (pos.last() == "-") {
+    QVector<Error> unread;
+    const bool toStdout = pos.last() == "-";
+    if (!getItems(c, r, pos.mid(0, pos.size() - 1), &items, toStdout ? nullptr : &unread)) return false;
+    if (toStdout) {
         *res = Result();
         return getToStdout(c, items);
+    }
+    if (items.isEmpty() && !unread.isEmpty()) {
+        c.err = unread.takeFirst();
+        for (const Error &e : std::as_const(unread)) c.warn(e.message);
+        return false;
     }
     GetOptions go;
     if (!getOptions(c, p, items, &go) || !manifestAllowed(c, p)) return false;
@@ -281,11 +304,12 @@ bool cmdGet(Ctx &c, const Parsed &p, const QStringList &pos, Result *res) {
     Result o;
     o["written"] = written;
     o["manifest"] = manifest.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(manifest);
+    if (!unread.isEmpty()) o["unread"] = unreadJson(unread);
     *res = o;
     if (!c.g.json && !c.g.quiet)
         for (const QJsonValue &w : std::as_const(written))
             printf("%s\n", qPrintable(w.toObject().value("host").toString()));
-    return true;
+    return reportUnread(c, unread);
 }
 
 // ---------------------------------------------------------------------------------------------- put, rm, mkdir, mv

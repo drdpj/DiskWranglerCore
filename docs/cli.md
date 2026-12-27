@@ -93,6 +93,13 @@ its 16-byte header - load, exec, length, reserved - read off; a length of 0 is t
 computer's disc is full), the run is exit 1 and what was there is as it was. So is `--manifest`'s file (core v1.17.0). `get`
 to `-` that can't be written is exit 1 too.
 
+A file on the disc that `get` can't read (a sector is lost) is left out, never written in part, and the others are still extracted (core
+v1.18.0). The run is then exit 1: `warnings` has a line for each such file, and the result an `unread` list of `{path, message}` (there only
+when a file couldn't be read). When there is nothing else to write, the file's own message is the error, as before. `copy` still takes all or nothing.
+
+`info` warns when both sides of a disc with files hold the same data (`fs::Disc::sameSidesWarning`, core v1.18.0): side 1 may not have been
+read when the image was made. `check` has the same line in its `info`; it is no error, and `--strict` doesn't count it.
+
 A name that clashes within one `put` (after the program's name rules) gets `~1`, `~2`... as in the GUI; the run says so
 in `warnings` and in `renamed`.
 

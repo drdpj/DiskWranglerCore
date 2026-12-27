@@ -73,6 +73,7 @@ public:
     const dw::fs::NameRules &names() const override { return m_names; }
     dw::fs::VolumeInfo info() const override { dw::fs::VolumeInfo i; i.total = m_size; i.title = m_title; return i; }
     QString title() const { return m_title; }
+    QStringList damaged;                 // paths read() fails on
     QMap<QString, QString> labels;       // path -> the label list() gives it (as a tape's files share names)
 
     bool list(const dw::fs::Path &dir, QVector<dw::fs::Entry> *out, QString *err) const override {
@@ -93,6 +94,7 @@ public:
     }
     bool read(const dw::fs::Path &p, QByteArray *out, QString *err) const override {
         if (!m_nodes.contains(key(p)) || m_nodes[key(p)].dir) { *err = "no such file: " + key(p); return false; }
+        if (damaged.contains(key(p))) { *err = "a sector is lost"; return false; }
         *out = m_nodes[key(p)].data;
         return true;
     }

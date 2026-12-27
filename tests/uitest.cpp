@@ -646,6 +646,26 @@ static void kitTests() {
         QVector<dw::TransferItem> back;
         CHECK(j.size() == 2 && locked && dw::xfer::readJson(doc2, &back, &err) && back.size() == 2,
               qPrintable("the retro-files items carry each file's attributes, and the document reads back: " + err));
+        // a file that can't be read is left out and named, in a folder too; a copy still takes all or nothing
+        doc.vol(0)->write(Path(), "torn.txt", "x", {}, QDateTime(), false, &err);
+        doc.vol(0)->damaged = QStringList{"torn.txt"};
+        doc.vol(1)->write(Path({"d"}), "torn.bin", "x", {}, QDateTime(), false, &err);
+        doc.vol(1)->damaged = QStringList{"d/torn.bin"};
+        QTemporaryDir td2;
+        errors.clear();
+        const QVector<Item> four = {Item(0, Path({"zero.txt"})), Item(0, Path({"torn.txt"})), Item(1, Path({"d"}))};
+        CHECK(w.extractTo(four, td2.path(), &n, &errors, &j, &err) && n == 2 && errors.size() == 2 &&
+                  errors.join(' ').contains("torn.txt: a sector is lost") &&
+                  errors.join(' ').contains("torn.bin: a sector is lost"),
+              qPrintable("Extract goes past files it can't read and names them: " + errors.join("; ")));
+        CHECK(QFileInfo::exists(td2.path() + "/zero.txt") && QFileInfo::exists(td2.path() + "/d/one.bin") &&
+                  !QFileInfo::exists(td2.path() + "/torn.txt") && !QFileInfo::exists(td2.path() + "/d/torn.bin"),
+              "the others are written");
+        QVector<dw::TransferItem> carried;
+        CHECK(!w.exportItems(four, &carried, &err) && err.contains("a sector is lost"),
+              qPrintable("a copy stops at the first: " + err));
+        doc.vol(0)->remove(Path({"torn.txt"}), &err);
+        doc.vol(1)->remove(Path({"d", "torn.bin"}), &err);
         w.refresh();
         CHECK(!p->findRow(1, Path({"d"}))->isSelected() && p->findRow(0, Path({"zero.txt"}))->isSelected(),
               "reselectFolders off: a refresh keeps the files selected, not the folders");

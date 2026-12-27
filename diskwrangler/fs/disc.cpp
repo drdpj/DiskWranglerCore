@@ -17,6 +17,8 @@
  */
 #include "disc.h"
 
+#include <algorithm>
+
 namespace dw {
 namespace fs {
 
@@ -32,6 +34,16 @@ bool Disc::reloadAll(QString *err) {
     return ok;
 }
 
+QString Disc::sameSidesWarning() const {
+    const auto hasFiles = [](const Mount &m) {
+        QVector<Entry> entries;
+        QString err;
+        return m.vol && m.vol->list(Path(), &entries, &err) && !entries.isEmpty();
+    };
+    if (!m_c || std::none_of(m_mounts.cbegin(), m_mounts.cend(), hasFiles) || !m_c->sidesAreTheSame()) return QString();
+    return "both sides hold the same data: side 1 may not have been read when the image was made";
+}
+
 bool Disc::transact(const std::function<bool(QString *)> &f, QString *err) {
     if (!m_s) { *err = "no disc"; return false; }
     const std::shared_ptr<const void> before = m_s->stagedState();
@@ -44,7 +56,12 @@ bool Disc::transact(const std::function<bool(QString *)> &f, QString *err) {
     return false;
 }
 
-Report Disc::validateAll(QVector<Report> *perMount) const { return validate(false, perMount); }
+Report Disc::validateAll(QVector<Report> *perMount) const {
+    Report r = validate(false, perMount);
+    const QString sides = sameSidesWarning();
+    if (!sides.isEmpty()) r.info << sides;
+    return r;
+}
 
 Report Disc::validateTouched(QVector<Report> *perMount) const { return validate(true, perMount); }
 

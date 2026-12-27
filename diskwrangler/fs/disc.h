@@ -69,6 +69,10 @@ public:
 
     QVector<Mount> &mounts() { return m_mounts; }
     const QVector<Mount> &mounts() const { return m_mounts; }
+    // What to tell the user when both sides of the disc hold the same data, or empty: a drive or a program that read
+    // side 0 twice leaves an image like that, with nothing else wrong with it. Not for a disc without files: a formatted
+    // one can have the same system tracks on both sides. (validateAll adds it to its info, so Check disc shows it.)
+    QString sameSidesWarning() const;
     void addMount(const Mount &m) { m_mounts.append(m); }
     void clearMounts() { m_mounts.clear(); }
     Volume *volume(int i) const { return i >= 0 && i < m_mounts.size() ? m_mounts[i].vol.get() : nullptr; }

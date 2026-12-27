@@ -17,7 +17,7 @@ writes itself. [docs/design.md](docs/design.md) says why things are as they are,
 Add it to a program as a git submodule named `core`, pinned to a version tag:
 
     git submodule add https://github.com/drdpj/DiskWranglerCore.git core
-    git -C core checkout v1.17.0
+    git -C core checkout v1.18.0
     git add core .gitmodules
 
 Clone such a program with `git clone --recurse-submodules`, or run `git submodule update --init` in a clone you

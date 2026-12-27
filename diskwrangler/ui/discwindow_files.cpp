@@ -251,7 +251,16 @@ bool DiscWindow::confirmOverwrite(const xfer::HostPlan &plan) {
 
 // ------------------------------------------------------------------------------------------- Extract: the pattern for copying out
 
-bool DiscWindow::exportItems(const QVector<Item> &items, QVector<TransferItem> *out, QString *err) const {
+// Whether what has just failed to be read (err) is only to be noted.
+static bool noted(const fs::Volume *v, const fs::Path &path, QString *err, QStringList *unread) {
+    if (!unread) return false;
+    unread->append(QString("%1: %2").arg(v->displayPath(path), *err));
+    err->clear();
+    return true;
+}
+
+bool DiscWindow::exportItems(const QVector<Item> &items, QVector<TransferItem> *out, QString *err,
+                             QStringList *unread) const {
     out->clear();
     const fs::Disc *disc = paneDisc();
     if (!disc) { *err = "no disc"; return false; }
@@ -259,16 +268,15 @@ bool DiscWindow::exportItems(const QVector<Item> &items, QVector<TransferItem> *
         const fs::Volume *v = disc->volume(i.mount);
         if (!v) { *err = "no such volume"; return false; }
         fs::Entry e;
-        if (!v->stat(i.path, &e, err)) return false;
         TransferItem t;
-        if (!exportEntry(v, i.path, e, &t, err, 0)) return false;
-        out->append(t);
+        if (v->stat(i.path, &e, err) && exportEntry(v, i.path, e, &t, err, 0, unread)) out->append(t);
+        else if (!noted(v, i.path, err, unread)) return false;
     }
     return true;
 }
 
 bool DiscWindow::exportEntry(const fs::Volume *v, const fs::Path &path, const fs::Entry &e, TransferItem *t, QString *err,
-                             int depth) const {
+                             int depth, QStringList *unread) const {
     t->name = v->transferName(e);
     if (t->name != e.shown()) t->listed = v->listedName(e);
     t->hostName = v->hostNameFor(e);
@@ -283,8 +291,8 @@ bool DiscWindow::exportEntry(const fs::Volume *v, const fs::Path &path, const fs
     if (!v->list(path, &kids, err)) return false;
     for (const fs::Entry &k : std::as_const(kids)) {
         TransferItem x;
-        if (!exportEntry(v, path.child(k.name), k, &x, err, depth + 1)) return false;
-        t->kids.append(x);
+        if (exportEntry(v, path.child(k.name), k, &x, err, depth + 1, unread)) t->kids.append(x);
+        else if (!noted(v, path.child(k.name), err, unread)) return false;
     }
     return true;
 }
@@ -306,11 +314,12 @@ void DiscWindow::extractSelected() {
     AppSettings().setValue("extractDir", dir);
     QVector<TransferItem> t;
     QString err;
-    if (!exportItems(items, &t, &err)) { message("Extract", err); return; }
+    QStringList errors;
+    if (!exportItems(items, &t, &err, &errors)) { message("Extract", err); return; }
+    if (t.isEmpty()) { message("Extract", errors.join("\n")); return; }
     const std::shared_ptr<xfer::HostPolicy> policy = hostPolicy(t);
     xfer::HostPlan plan(t, dir, *policy);
     if (!confirmOverwrite(plan)) return;
-    QStringList errors;
     QJsonArray json;
     plan.write(nullptr, &json, &errors);
     if (!errors.isEmpty()) message("Extract", errors.join("\n"));
@@ -320,7 +329,7 @@ void DiscWindow::extractSelected() {
 bool DiscWindow::extractTo(const QVector<Item> &items, const QString &dir, int *files, QStringList *errors, QJsonArray *json,
                            QString *err) {
     QVector<TransferItem> t;
-    if (!exportItems(items, &t, err)) return false;
+    if (!exportItems(items, &t, err, errors)) return false;
     QStringList top;
     xfer::writeHost(t, dir, *hostPolicy(t), &top, json, errors);
     *files = t.size();

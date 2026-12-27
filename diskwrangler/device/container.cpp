@@ -497,6 +497,20 @@ bool Container::read(int cyl, int head, int idx, QByteArray *out) const {
     return true;
 }
 
+bool Container::sidesAreTheSame() const {
+    bool same = false;
+    QByteArray a, b;
+    for (int c = 0; c < m_cyls; ++c)
+        for (int i = 0; i < sectorCount(c, 1); ++i) {
+            const int j = indexOfId(c, 0, sector(c, 1, i)->r);
+            const bool both = j >= 0 && sectorUsable(c, 0, j) && sectorUsable(c, 1, i);
+            if (!both || !read(c, 0, j, &a) || !read(c, 1, i, &b)) continue;
+            if (a != b) return false;
+            same = same || a.count(a[0]) != a.size();
+        }
+    return same;
+}
+
 bool Container::write(int cyl, int head, int idx, const QByteArray &data, QString *err) {
     if (!m_writable) { *err = "image is read-only"; return false; }
     const Sector *s = sector(cyl, head, idx);

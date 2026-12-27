@@ -186,6 +186,8 @@ void infoText(Ctx &c, const Result &res) {
 bool cmdInfo(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
     fillInfo(c, p, res);
     if (c.err.failed()) return false;
+    const QString sides = c.img ? c.img->disc().sameSidesWarning() : QString();
+    if (!sides.isEmpty()) c.warn(sides);
     if (!c.g.json && !c.g.quiet) infoText(c, *res);
     return true;
 }

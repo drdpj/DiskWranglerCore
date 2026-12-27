@@ -1125,3 +1125,7 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    the system, or false), `moveOnto` (from `hostname.h`: one step, so a failure leaves what was there), `copyOnto` and
    `sameFile` (one file under two names). `HostPlan`, `get` to `-`, `--manifest` and the viewer's Save as text report
    such a failure. Tests: `xfertest` and `clitest` sections. `DW_CORE_VERSION` is 1.17.0.
+20. **Damaged discs and bad captures (core v1.18.0, series `get-all`).** `get` and the window's Extract go past what they can't read: the readers
+   they already had (`exportNode`, `DiscWindow::exportItems`) take an optional `unread` list, and without it stop at the first, as Copy, drags and
+   `copy` want. `fs::Disc::sameSidesWarning` (from `Container::sidesAreTheSame`) says when side 1 is side 0 again; `validateAll` adds it to its
+   info, so every program's Check disc shows it. Tests: `clitest`, `uitest` and `volumetest` sections. `DW_CORE_VERSION` is 1.18.0.
