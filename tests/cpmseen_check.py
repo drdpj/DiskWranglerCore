@@ -112,6 +112,22 @@ def test_side_order(b):
     expect('files, either side order', [got[n].get('files') for n in ('mixed.dsd', 'after.dsd')], [12, 12])
 
 
+def test_worked_out_layout(b):
+    """A layout that isn't in the library is never certain: its files are compared all the same, and the doubt is said."""
+    own = b.at('host', 'own.def')
+    write(own, b'diskdef odd\n  seclen 512\n  tracks 40\n  sectrk 9\n  blocksize 1024\n  maxdir 48\n  skew 1\n'
+               b'  boottrk 5\n  os 2.2\nend\n')
+    disc, form = b.at('odd', 'odd.imd'), ('--diskdefs=' + own, '--format=odd')
+    hosts = [b.at('host', 'ODD%d.TXT' % n) for n in range(12)]
+    for n, host in enumerate(hosts):
+        write(host, b'this is file %d of the odd disc\r\n' % n * (30 + 30 * n))
+    subprocess.run([b.cpmdw, 'new', disc, *form], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([b.cpmdw, 'put', disc, *form, *hosts, '/'], check=True, stdout=subprocess.DEVNULL)
+    got = b.check(disc)['odd.imd']
+    expect('files, worked-out layout', got.get('files'), 12)
+    expect('and the doubt', 'worked out' in (got['note'] or ''), True)
+
+
 def test_database(b):
     before = {p: read(os.path.join(b.at('new', ''), p)) for p in os.listdir(b.at('new', ''))}
     expect('nothing to do again', b.tool('add', b.at('have'))[0], '0 images added or updated.\n')
@@ -154,6 +170,7 @@ def main():
         expect('add', b.tool('add', b.at('have'))[0], '1 image added or updated.\n')
         test_verdicts(b)
         test_side_order(b)
+        test_worked_out_layout(b)
         test_database(b)
         if os.name == 'posix':
             test_new_reader(b)
