@@ -533,6 +533,20 @@ bool Container::read(int cyl, int head, int idx, QByteArray *out) const {
     return true;
 }
 
+Container Container::oneSide(int head) const {
+    Container c = *this;
+    if (m_kind == Kind::Raw) return c;
+    c.discardPending();
+    c.m_tracks.clear();
+    for (const Track &t : m_tracks) {
+        if (t.head != head) continue;
+        c.m_tracks.append(t);
+        c.m_tracks.last().head = 0;
+    }
+    c.index();
+    return c;
+}
+
 bool Container::sidesAreTheSame() const {
     bool same = false;
     QByteArray a, b;

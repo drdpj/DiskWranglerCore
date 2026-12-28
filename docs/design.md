@@ -1136,3 +1136,7 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    `fs::locateStoredIn`, which each worked it out again, are gone (no program used the second). Only `setRawLayout` and
    `createBlank` for a raw file use `own`; `storedLayout` never gives it. Tests: a `devicetest` section, both side orders.
    `DW_CORE_VERSION` is 1.19.0.
+22. **One side of a disc by itself (core v1.20.0, CP/M Disk Wrangler series `sides-apart`).** `Container::oneSide(head)` gives a copy with only that
+   side's tracks, as side 0 of a one-sided disc, for looking at a disc whose sides are formatted differently (one side another machine's,
+   or a disc released for two). It is for reading only: the program writes to, and saves, the container itself. A raw file is copied
+   whole, as its sides are only what its layout says. Tests: a `devicetest` section. `DW_CORE_VERSION` is 1.20.0.

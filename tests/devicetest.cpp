@@ -471,6 +471,25 @@ int main(int argc, char **argv) {
         CHECK(c.rawFileBytes(0, 10).isEmpty(), "nothing open: nothing read");
     }
 
+    printf("one side by itself (oneSide): a disc whose sides are formatted differently\n");
+    {
+        RawLayout l;
+        l.cyls = 4; l.heads = 2; l.sectrk = 9; l.seclen = 512;
+        Container c;
+        c.createBlank(Kind::Imd, l, "two sides");
+        for (int cyl = 0; cyl < 4; ++cyl) CHECK(c.reshapeTrack(cyl, 1, 16, 128, 0, 2, &err), "side 1 another shape: " + err);
+        CHECK(c.write(2, 0, 3, QByteArray(512, 'a'), &err) && c.write(2, 1, 5, QByteArray(128, 'b'), &err), "written: " + err);
+        CHECK(c.saveAs(d + "/sides.imd", Kind::Imd, &err), "saved: " + err);
+        const Container a = c.oneSide(0), b = c.oneSide(1);
+        CHECK(a.heads() == 1 && b.heads() == 1 && a.cylinders() == 4 && b.cylinders() == 4, "each has one side, all its cylinders");
+        CHECK(a.shape().sectrk == 9 && a.shape().seclen == 512 && !a.shape().oddTracks, "side 0's shape");
+        CHECK(b.shape().sectrk == 16 && b.shape().seclen == 128 && b.shape().firstId == 0 && !b.shape().oddTracks, "side 1's shape");
+        QByteArray s;
+        CHECK(a.read(2, 0, 3, &s) && s == QByteArray(512, 'a'), "side 0's data");
+        CHECK(b.read(2, 0, 5, &s) && s == QByteArray(128, 'b'), "side 1's data, as side 0");
+        CHECK(!b.track(0, 1) && c.heads() == 2 && c.track(0, 1), "the disc itself still has both");
+    }
+
     printf("SafeSave on its own\n");
     {
         spit(d + "/s.bin", "old");

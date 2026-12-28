@@ -181,6 +181,9 @@ public:
     // Whether side 1 holds the same data as side 0, sector for sector. Sectors that can't be read, or that one side
     // lacks, don't count, and there must be more than blank ones (one byte repeated).
     bool sidesAreTheSame() const;
+    // A copy with only this side's tracks, as side 0 of a one-sided disc: for looking at a disc whose sides have nothing
+    // to do with each other. Not for saving. (A raw file's sides are only what its layout says: it is copied whole.)
+    Container oneSide(int head) const;
 
     // Opens any supported container. A raw image has no tracks until setRawLayout() is called (detection does
     // that); its bytes as stored are always available. err is set on failure.
