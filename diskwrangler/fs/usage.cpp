@@ -116,31 +116,6 @@ QVector<UsageMap::Total> UsageMap::totals() const {
     return t;
 }
 
-bool locateStoredIn(const device::RawLayout &l, qint64 off, int *cyl, int *head, int *idx, int *at, int *seclen) {
-    if (!l.valid() || off < 0 || off >= l.bytes()) return false;
-    const qint64 t0 = l.track0Bytes(), tb = l.trackBytes();
-    qint64 in = 0;
-    if (l.sideBySide) {
-        *head = int(off / l.sideBytes());
-        const qint64 s = off % l.sideBytes();
-        if (s < t0) { *cyl = 0; in = s; }
-        else { *cyl = 1 + int((s - t0) / tb); in = (s - t0) % tb; }
-    } else if (off < t0 * l.heads) {
-        *cyl = 0;
-        *head = int(off / t0);
-        in = off % t0;
-    } else {
-        const qint64 t = (off - t0 * l.heads) / tb;
-        *cyl = 1 + int(t / l.heads);
-        *head = int(t % l.heads);
-        in = (off - t0 * l.heads) % tb;
-    }
-    *seclen = *cyl == 0 && l.t0sectrk > 0 ? l.t0seclen : l.seclen;
-    *idx = int(in / *seclen);
-    *at = int(in % *seclen);
-    return true;
-}
-
 bool writeIfDifferent(device::Linear &lin, qint64 off, const QByteArray &bytes, bool *changed, QString *err) {
     *changed = false;
     QByteArray cur;
@@ -422,8 +397,8 @@ void MapBuilder::tracksDrawn(const device::RawLayout &lay) {
     for (int cyl = 0; cyl < lay.cyls; ++cyl)
         for (int head = 0; head < lay.heads; ++head) {
             UsageTrack *t = addTrack(cyl, head);
-            const bool own0 = cyl == 0 && lay.t0sectrk > 0;
-            const int n = own0 ? lay.t0sectrk : lay.sectrk, size = own0 ? lay.t0seclen : lay.seclen;
+            int n = 0, size = 0;
+            lay.shapeOf(cyl, head, &n, &size);
             for (int i = 0; i < n; ++i) {
                 t->ids.append(lay.firstId + i);
                 t->sizes.append(size);
@@ -460,7 +435,7 @@ bool MapBuilder::placeRun(Merger *merge, const Mark &m) const {
     const qint64 end = m.off + m.len;
     for (qint64 s = m.off; s < end;) {
         int cyl, head, idx, at, sl;
-        if (!locateStoredIn(m_lay, s, &cyl, &head, &idx, &at, &sl)) return false;
+        if (!m_lay.locate(s, &cyl, &head, &idx, &at, &sl)) return false;
         const qint64 start = s - at, stop = start + sl;
         const int t = m_trackIndex.value(trackKey(cyl, head), -1);
         const bool whole = start >= m.off && stop <= end;

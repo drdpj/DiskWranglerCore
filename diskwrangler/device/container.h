@@ -83,6 +83,12 @@ struct Track {
 // How a raw image's bytes are cut into tracks: always cylinder by cylinder (cyl 0 head 0, cyl 0 head 1, ...) unless
 // sideBySide. A raw image written in "logical" (cpmtools) order is read with the CP/M format's side order "alt".
 struct RawLayout {
+    // A track whose shape isn't the usual one.
+    struct OwnTrack {
+        int cyl = 0, head = 0, sectrk = 0, seclen = 0;
+        qint64 bytes() const { return qint64(sectrk) * seclen; }
+        bool operator==(const OwnTrack &o) const { return cyl == o.cyl && head == o.head && sectrk == o.sectrk && seclen == o.seclen; }
+    };
     int seclen = 0, sectrk = 0, cyls = 0, heads = 1;
     int firstId = 1;                     // sector IDs given to the sectors (only matters for Save As)
     int mode = -1;                       // IMD mode for Save As
@@ -91,19 +97,33 @@ struct RawLayout {
     int idHead = -1;                     // the head number recorded in every sector ID; -1: the physical head.
                                          // 0 for discs whose controller writes head 0 on both sides (Research
                                          // Machines' IDC and FORMAT): an ImageDisk file then gets a head map
+    // Any other tracks with shapes of their own (CP/M system tracks: the Epson QX-10's first two cylinders), each track
+    // once, in place of what the fields above say of it. A floppy's only: finding a byte goes through every track.
+    QVector<OwnTrack> own;
     bool valid() const { return seclen > 0 && sectrk > 0 && cyls > 0 && heads > 0; }
     qint64 trackBytes() const { return qint64(seclen) * sectrk; }
     qint64 track0Bytes() const { return t0sectrk > 0 ? qint64(t0sectrk) * t0seclen : trackBytes(); }
-    qint64 sideBytes() const { return track0Bytes() + (cyls - 1) * trackBytes(); }
-    qint64 bytes() const { return sideBytes() * heads; }
+    qint64 bytes() const;
+    bool everyTrackAlike() const { return t0sectrk <= 0 && own.isEmpty(); }
+    // the shape of track (cyl, head)
+    void shapeOf(int c, int h, int *sectors, int *size) const;
     // where track (cyl, head) starts in the file
-    qint64 trackOffset(int c, int h) const {
-        if (sideBySide) return h * sideBytes() + (c == 0 ? 0 : track0Bytes() + (c - 1) * trackBytes());
-        return c == 0 ? h * track0Bytes() : heads * track0Bytes() + (qint64(c - 1) * heads + h) * trackBytes();
-    }
+    qint64 trackOffset(int c, int h) const;
+    // the sector that holds byte off of the file, and where in it; false: past the end
+    bool locate(qint64 off, int *cyl, int *head, int *idx, int *at, int *size) const;
     bool sameShape(const RawLayout &o) const {
         return seclen == o.seclen && sectrk == o.sectrk && cyls == o.cyls && heads == o.heads && t0sectrk == o.t0sectrk &&
-               t0seclen == o.t0seclen && sideBySide == o.sideBySide;
+               t0seclen == o.t0seclen && sideBySide == o.sideBySide && own == o.own;
+    }
+
+private:
+    qint64 sideBytes() const { return track0Bytes() + (cyls - 1) * trackBytes(); }     // (but for own)
+    // how much longer the tracks in own that pass(track) are than the rest of the layout says
+    template <typename Pass> qint64 ownExtra(Pass pass) const {
+        qint64 n = 0;
+        for (const OwnTrack &t : own)
+            if (pass(t)) n += t.bytes() - (t.cyl == 0 ? track0Bytes() : trackBytes());
+        return n;
     }
 };
 
@@ -309,7 +329,6 @@ private:
     void stageRaw(qint64 off, const QByteArray &data, bool dropIdentical);
     bool tracksLayout(RawLayout *out, QString *why) const;   // the stored view's shape (not raw)
     // where stored byte off lies: cylinder, head, sector index (ID order), offset in the sector, sector size
-    static void locateStored(const RawLayout &l, qint64 off, int *c, int *h, int *idx, int *at, int *seclen);
     static qint64 storedOffset(const RawLayout &l, int c, int h, int idx);
     bool reopenAs(const QString &path, Kind as, const RawLayout &l, Container *out, QString *err) const;
     bool checkWritten(const Container &w, Kind as, QString *err) const;

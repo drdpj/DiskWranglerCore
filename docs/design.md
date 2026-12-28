@@ -1129,3 +1129,10 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    they already had (`exportNode`, `DiscWindow::exportItems`) take an optional `unread` list, and without it stop at the first, as Copy, drags and
    `copy` want. `fs::Disc::sameSidesWarning` (from `Container::sidesAreTheSame`) says when side 1 is side 0 again; `validateAll` adds it to its
    info, so every program's Check disc shows it. Tests: `clitest`, `uitest` and `volumetest` sections. `DW_CORE_VERSION` is 1.18.0.
+21. **Any track of a raw image may have its own shape (core v1.19.0, CP/M Disk Wrangler issue #12).** `RawLayout::own` lists tracks
+   whose sector count and size aren't the usual ones, for discs with more odd system tracks than `t0sectrk` / `t0seclen` can say (the
+   Epson QX-10's first two cylinders, or side 0's track 0 alone). Empty by default, and then nothing changes. `shapeOf`,
+   `trackOffset` and `locate` are the only places that know how a layout's bytes are cut into tracks: `Container::locateStored` and
+   `fs::locateStoredIn`, which each worked it out again, are gone (no program used the second). Only `setRawLayout` and
+   `createBlank` for a raw file use `own`; `storedLayout` never gives it. Tests: a `devicetest` section, both side orders.
+   `DW_CORE_VERSION` is 1.19.0.

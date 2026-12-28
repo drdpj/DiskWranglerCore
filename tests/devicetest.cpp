@@ -242,6 +242,50 @@ int main(int argc, char **argv) {
         if (td.open(d + "/x.td0", &err)) CHECK(!td.commit(&err, false) && err.contains("TeleDisk"), "TeleDisk is read-only: " + err);
     }
 
+    printf("tracks with shapes of their own in a raw image (RawLayout::own)\n");
+    {
+        // the Epson QX-10's shape on a short disc: cylinders 0 and 1 16 x 256, the rest 10 x 512; and side 0's track 0 alone
+        RawLayout two, one;
+        two.seclen = one.seclen = 512; two.sectrk = one.sectrk = 10; two.cyls = one.cyls = 4; two.heads = one.heads = 2;
+        for (int c = 0; c < 2; ++c)
+            for (int h = 0; h < 2; ++h) two.own.append({c, h, 16, 256});
+        one.own.append({0, 0, 26, 128});
+        CHECK(two.bytes() == 4 * 4096 + 4 * 5120 && one.bytes() == 3328 + 7 * 5120, "the file's size");
+        CHECK(!two.sameShape(one) && !two.everyTrackAlike(), "not each other's shape");
+        for (RawLayout l : {two, one})
+            for (bool sequential : {false, true}) {
+                l.sideBySide = sequential;
+                const QByteArray all = pattern(int(l.bytes()), 77);
+                const QString path = d + "/ownshapes.img";
+                spit(path, all);
+                Container r;
+                CHECK(r.open(path, &err) && r.setRawLayout(l, &err), "opened: " + err);
+                QByteArray inOrder;
+                bool found = true;
+                for (int n = 0; n < 8; ++n) {
+                    const int c = sequential ? n % 4 : n / 2, h = sequential ? n / 4 : n % 2;
+                    int count = 0, size = 0, fc = 0, fh = 0, idx = 0, at = 0, fs = 0;
+                    l.shapeOf(c, h, &count, &size);
+                    found = found && r.sectorCount(c, h) == count;
+                    for (int i = 0; i < count; ++i) {
+                        QByteArray s;
+                        found = found && l.locate(inOrder.size() + 5, &fc, &fh, &idx, &at, &fs) && fc == c && fh == h &&
+                                idx == i && at == 5 && fs == size;
+                        CHECK(r.read(c, h, i, &s) && s.size() == size, "a sector of its track's size");
+                        inOrder += s;
+                    }
+                }
+                CHECK(inOrder == all, "every byte once, in the file's order");
+                int past[5];
+                CHECK(found && !l.locate(l.bytes(), past, past + 1, past + 2, past + 3, past + 4), "and each found");
+                CHECK(r.write(1, 1, 2, QByteArray(l.own.size() > 1 ? 256 : 512, 'w'), &err) && r.commit(&err, false), "written: " + err);
+                QByteArray want = all;
+                const int size = l.own.size() > 1 ? 256 : 512;
+                want.replace(int(l.trackOffset(1, 1)) + 2 * size, size, QByteArray(size, 'w'));
+                CHECK(slurp(path) == want, "only that sector changed");
+            }
+    }
+
     printf("cylinder 0 of its own shape (setOwnTrack0): a double-density disc's single-density track 0\n");
     {
         // FLEX's 5.25" double-sided double density: 18 sectors of 256 a side, IDs 1-18 and 19-36; cylinder 0 single

@@ -135,6 +135,58 @@ void Container::createBlank(Kind kind, const RawLayout &l, const QString &commen
     m_forceSave = true;
 }
 
+// ------------------------------------------------------------------------------------------- a raw image's layout
+
+qint64 RawLayout::bytes() const { return sideBytes() * heads + ownExtra([](const OwnTrack &) { return true; }); }
+
+void RawLayout::shapeOf(int c, int h, int *sectors, int *size) const {
+    const bool own0 = c == 0 && t0sectrk > 0;
+    *sectors = own0 ? t0sectrk : sectrk;
+    *size = own0 ? t0seclen : seclen;
+    for (const OwnTrack &t : own)
+        if (t.cyl == c && t.head == h) { *sectors = t.sectrk; *size = t.seclen; }
+}
+
+qint64 RawLayout::trackOffset(int c, int h) const {
+    if (sideBySide)
+        return h * sideBytes() + (c == 0 ? 0 : track0Bytes() + (c - 1) * trackBytes()) +
+               ownExtra([=](const OwnTrack &t) { return t.head < h || (t.head == h && t.cyl < c); });
+    return (c == 0 ? h * track0Bytes() : heads * track0Bytes() + (qint64(c - 1) * heads + h) * trackBytes()) +
+           ownExtra([=](const OwnTrack &t) { return t.cyl < c || (t.cyl == c && t.head < h); });
+}
+
+bool RawLayout::locate(qint64 off, int *cyl, int *head, int *idx, int *at, int *size) const {
+    if (!valid() || off < 0 || off >= bytes()) return false;
+    const qint64 t0 = track0Bytes(), tb = trackBytes();
+    if (!own.isEmpty()) {                             // the last track that starts at off or before
+        int n = cyls * heads;
+        do {
+            --n;
+            *cyl = sideBySide ? n % cyls : n / heads;
+            *head = sideBySide ? n / cyls : n % heads;
+        } while (trackOffset(*cyl, *head) > off);
+    } else if (sideBySide) {
+        *head = int(off / sideBytes());
+        const qint64 s = off % sideBytes();
+        *cyl = s < t0 ? 0 : 1 + int((s - t0) / tb);
+    } else if (off < t0 * heads) {
+        *cyl = 0;
+        *head = int(off / t0);
+    } else {
+        const qint64 t = (off - t0 * heads) / tb;
+        *cyl = 1 + int(t / heads);
+        *head = int(t % heads);
+    }
+    int n = 0;
+    shapeOf(*cyl, *head, &n, size);
+    const qint64 in = off - trackOffset(*cyl, *head);
+    *idx = int(in / *size);
+    *at = int(in % *size);
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------- tracks
+
 bool Container::reshapeTrack(int cyl, int head, int sectrk, int seclen, int firstId, int mode, QString *err) {
     if (m_kind == Kind::Raw) { *err = "a raw image can't hold tracks of different shapes: use ImageDisk or DSK"; return false; }
     auto it = m_trackIndex.find(key(cyl, head, 0));
@@ -164,20 +216,21 @@ bool Container::setRawLayout(const RawLayout &l, QString *err) {
     m_padSize = l.bytes();
     m_padByte = char(0xE5);
     m_tracks.clear();
-    int sc = sizeCode(l.seclen);
     for (int c = 0; c < l.cyls; ++c)
         for (int h = 0; h < l.heads; ++h) {
             Track t;
             t.cyl = c;
             t.head = h;
             t.mode = l.mode;
-            bool t0 = c == 0 && l.t0sectrk > 0;
-            int n = t0 ? l.t0sectrk : l.sectrk, size = t0 ? l.t0seclen : l.seclen;
+            int n = 0, size = 0;
+            l.shapeOf(c, h, &n, &size);
+            const int sc = qMax(0, sizeCode(size));
+            const qint64 start = l.trackOffset(c, h);
             for (int s = 0; s < n; ++s) {
                 Sector x;
-                x.c = quint8(c); x.h = quint8(l.idHead >= 0 ? l.idHead : h); x.r = l.firstId + s; x.n = quint8(qMax(0, t0 ? sizeCode(size) : sc));
+                x.c = quint8(c); x.h = quint8(l.idHead >= 0 ? l.idHead : h); x.r = l.firstId + s; x.n = quint8(sc);
                 x.size = size;
-                x.fileOffset = l.trackOffset(c, h) + qint64(s) * size;
+                x.fileOffset = start + qint64(s) * size;
                 t.secs.append(x);
             }
             m_tracks.append(t);
@@ -327,27 +380,10 @@ bool Container::storedLayout(RawLayout *out, QString *why) const {
     return tracksLayout(out, why);
 }
 
-void Container::locateStored(const RawLayout &l, qint64 off, int *c, int *h, int *idx, int *at, int *seclen) {
-    const qint64 t0 = l.track0Bytes(), tb = l.trackBytes();
-    qint64 in = 0;
-    if (off < t0 * l.heads) {
-        *c = 0;
-        *h = int(off / t0);
-        in = off % t0;
-        *seclen = l.t0sectrk > 0 ? l.t0seclen : l.seclen;
-    } else {
-        const qint64 t = (off - t0 * l.heads) / tb;
-        *c = 1 + int(t / l.heads);
-        *h = int(t % l.heads);
-        in = (off - t0 * l.heads) % tb;
-        *seclen = l.seclen;
-    }
-    *idx = int(in / *seclen);
-    *at = int(in % *seclen);
-}
-
 qint64 Container::storedOffset(const RawLayout &l, int c, int h, int idx) {
-    return l.trackOffset(c, h) + qint64(idx) * (c == 0 && l.t0sectrk > 0 ? l.t0seclen : l.seclen);
+    int n = 0, size = 0;
+    l.shapeOf(c, h, &n, &size);
+    return l.trackOffset(c, h) + qint64(idx) * size;
 }
 
 qint64 Container::storedSize(QString *why) const {
@@ -368,7 +404,7 @@ bool Container::readStored(qint64 off, qint64 len, QByteArray *out, QString *err
     if (off + len > l.bytes()) { *err = "read beyond the end of the disc"; return false; }
     while (len > 0) {
         int c = 0, h = 0, idx = 0, at = 0, sl = 0;
-        locateStored(l, off, &c, &h, &idx, &at, &sl);
+        l.locate(off, &c, &h, &idx, &at, &sl);
         QByteArray s;
         if (!read(c, h, idx, &s) || s.size() < sl) {
             *err = QString("cylinder %1 head %2 sector %3 can't be read").arg(c).arg(h).arg(idx);
@@ -392,7 +428,7 @@ bool Container::writeStored(qint64 off, const QByteArray &data, QString *err) {
     if (off + len > l.bytes()) { *err = "write beyond the end of the disc"; return false; }
     while (len > 0) {
         int c = 0, h = 0, idx = 0, at = 0, sl = 0;
-        locateStored(l, off, &c, &h, &idx, &at, &sl);
+        l.locate(off, &c, &h, &idx, &at, &sl);
         const qint64 n = qMin<qint64>(len, sl - at);
         QByteArray s;
         if (n < sl && (!read(c, h, idx, &s) || s.size() < sl)) {
@@ -418,7 +454,7 @@ bool Container::storedTouched(qint64 off, qint64 len) const {
     for (auto it = m_pending.begin(); it != m_pending.end(); ++it) {
         int c, h, i;
         unkey(it.key(), &c, &h, &i);
-        const qint64 s = storedOffset(l, c, h, i), sl = c == 0 && l.t0sectrk > 0 ? l.t0seclen : l.seclen;
+        const qint64 s = storedOffset(l, c, h, i), sl = storedOffset(l, c, h, i + 1) - s;
         if (s < off + len && off < s + sl) return true;
     }
     return false;
@@ -435,7 +471,7 @@ void Container::discardStored(qint64 off, qint64 len) {
     for (auto it = m_pending.begin(); it != m_pending.end();) {
         int c, h, i;
         unkey(it.key(), &c, &h, &i);
-        const qint64 s = storedOffset(l, c, h, i), sl = c == 0 && l.t0sectrk > 0 ? l.t0seclen : l.seclen;
+        const qint64 s = storedOffset(l, c, h, i), sl = storedOffset(l, c, h, i + 1) - s;
         if (s >= off && s + sl <= off + len) it = m_pending.erase(it);
         else ++it;
     }
@@ -723,6 +759,7 @@ bool Container::saveAs(const QString &path, Kind as, QString *err, const std::fu
         Shape sh = shape();
         l.seclen = sh.seclen; l.sectrk = sh.sectrk; l.cyls = m_cyls; l.heads = m_heads; l.firstId = sh.firstId;
         l.t0sectrk = l.t0seclen = 0;
+        l.own.clear();
         l.sideBySide = false;
         if (!m_tracks.isEmpty()) l.mode = m_tracks[0].mode;
         RawLayout stored;

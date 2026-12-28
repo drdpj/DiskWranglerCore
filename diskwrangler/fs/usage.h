@@ -155,8 +155,5 @@ struct WipeResult {
 // (*changed says whether anything was written).
 bool writeIfDifferent(device::Linear &lin, qint64 off, const QByteArray &bytes, bool *changed, QString *err);
 
-// Where stored byte off of a container laid out as l lies (raw layouts side after side too). false: beyond it.
-bool locateStoredIn(const device::RawLayout &l, qint64 off, int *cyl, int *head, int *idx, int *at, int *seclen);
-
 } // namespace fs
 } // namespace dw
