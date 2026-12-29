@@ -113,7 +113,11 @@ check on macOS and Windows that it starts.
 * **Every push to `main` and every pull request** builds for all three systems and runs the code checks
   (`core/ci/lint.sh`: compiler warnings, clazy level 1, functions over 100 lines); the packages are kept for 90 days as the
   run's artifacts (at the bottom of the run's summary page).
-* **Pushing a tag starting with `v`** also publishes them as a GitHub release. It is published only if all three builds pass. Its notes are
+* **A release: Actions > Build > Run workflow on `main`, with its version** (`v1.0.0`), or
+  `gh workflow run build.yml --ref main -f version=v1.0.0`. It builds with that version, checks everything, and only then
+  makes the tag and publishes a GitHub release. If anything fails there is no tag and no release: put it right, push, and run it again.
+* **Pushing a tag starting with `v`** publishes a release too, but the tag is there even if the build then fails.
+  Either way it is published only if all three builds and the code checks pass. Its notes are
   `release-notes/<tag>.md` when the repository has that file (commit it before tagging, with the README and manual page up
   to date), otherwise GitHub lists the
   pull requests merged since the last release. A tag with a suffix (`v1.1.0-beta.1`, `v1.1.0-rc.1`) makes a
