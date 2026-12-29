@@ -144,6 +144,7 @@ bool cmdBoot(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
 bool cmdNew(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
 bool cmdConvert(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
 bool cmdCopy(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
+bool cmdSystem(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
 bool cmdMap(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
 bool cmdWipe(Ctx &c, const Parsed &p, const QStringList &pos, Result *res);
 

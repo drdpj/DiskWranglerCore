@@ -1140,3 +1140,7 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    side's tracks, as side 0 of a one-sided disc, for looking at a disc whose sides are formatted differently (one side another machine's,
    or a disc released for two). It is for reading only: the program writes to, and saves, the container itself. A raw file is copied
    whole, as its sides are only what its layout says. Tests: a `devicetest` section. `DW_CORE_VERSION` is 1.20.0.
+23. **Some of a disc's tracks, and a command for system tracks (core v1.21.0, CP/M Disk Wrangler series `system-saved`).** `Container::onlyTracks(tracks, comment)`
+   gives an ImageDisk image in memory of just those tracks, exactly as they are (numbers, order, density, staged writes), to save. `system` is a command only
+   for a program whose options have it; the core reads its options and hands them to `OpenedImage::systemTracks`. Tests: sections in `devicetest` and
+   `clitest`. `DW_CORE_VERSION` is 1.21.0.

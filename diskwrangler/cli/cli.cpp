@@ -109,6 +109,12 @@ QVector<CmdDef> commandTable(const AppInfo &app) {
                 {{"fill", QChar(), true, false}, {"keep-deleted", QChar(), false, false}}, 0, 0};
     t << CmdDef{"undelete", QString("IMAGE PATH [--as=NAME]") + (has("user") ? " [--user=N]" : ""), "restore a deleted file",
                 keep({{"as", QChar(), true, false}, {"user", QChar(), true, false}}, {"user"}), 1, 1};
+    if (has("system"))
+        t << CmdDef{"system", "IMAGE [--extract=HOSTDIR] [--archive=NAME [--note=TEXT]] [--put=NAME]",
+                    "what the system tracks hold, copying it out, and putting a kept one on (--list: those kept)",
+                    {{"extract", QChar(), true, false}, {"archive", QChar(), true, false},
+                     {"note", QChar(), true, false}, {"put", QChar(), true, false},
+                     {"list", QChar(), false, false}, {"replace", QChar(), false, false}}, 0, 0};
     t << CmdDef{"script", "IMAGE [FILE|-]", "run many commands on one image, one save", {}, 0, 1};
     return t;
 }
@@ -135,6 +141,7 @@ bool dispatch(Ctx &c, const QString &cmd, const Parsed &p, const QStringList &po
     if (cmd == "map") return cmdMap(c, p, pos, res);
     if (cmd == "wipe") return cmdWipe(c, p, pos, res);
     if (cmd == "undelete") return cmdUndelete(c, p, pos, res);
+    if (cmd == "system") return cmdSystem(c, p, pos, res);
     c.fail(ExitUsage, "unknown command " + cmd);
     return false;
 }
@@ -482,6 +489,8 @@ bool takeArguments(Invocation *in) {
     const bool isNew = in->cmd == "new", isCopy = in->cmd == "copy";
     int need = in->def->minPos + (isNew ? 0 : 1);
     if (isCopy) need = 2;                                      // SRC DEST [PATH...]
+    const bool listOnly = in->cmd == "system" && in->opts.has("list");
+    if (listOnly) return positional.isEmpty();
     if (isNew && in->opts.has("list")) need = 0;
     const int count = positional.size(), most = in->def->maxPos + (isNew ? 0 : 1) + (isCopy ? 1 : 0);
     if (count < need || (in->def->maxPos >= 0 && count > most)) return false;
@@ -629,8 +638,9 @@ int runCli(int argc, char **argv, const cli::AppInfo &app) {
 
     Result result;
     const bool isNew = in.cmd == "new";                        // it makes and writes its file itself
+    const bool noImage = isNew || (in.cmd == "system" && in.opts.has("list"));
     bool saved = false;
-    const bool ok = loadDiskdefs(c) && (isNew || openImage(c, in, &result)) && runCommand(c, in, table, &result) &&
+    const bool ok = loadDiskdefs(c) && (noImage || openImage(c, in, &result)) && runCommand(c, in, table, &result) &&
                     saveImage(c, in.cmd, &saved);
     if (!ok && c.img) c.img->disc().revert();
     if (isNew && ok && !c.g.dryRun) saved = true;

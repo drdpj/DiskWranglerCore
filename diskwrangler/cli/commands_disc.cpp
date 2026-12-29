@@ -495,6 +495,47 @@ bool cmdMap(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
     return true;
 }
 
+bool cmdSystem(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
+    QStringList text;
+    if (p.has("list")) {
+        (*res)["systems"] = c.be()->archivedSystems(&text);
+        if (!c.g.json) for (const QString &l : std::as_const(text)) printf("%s\n", qPrintable(l));
+        return true;
+    }
+    SystemOptions o;
+    o.put = p.value("put");
+    o.extractTo = p.value("extract");
+    o.archiveAs = p.value("archive");
+    o.note = p.value("note");
+    o.replace = p.has("replace");
+    o.dryRun = c.g.dryRun;
+    if (p.has("extract") && o.extractTo.isEmpty()) { c.fail(ExitUsage, "--extract needs a folder"); return false; }
+    if (p.has("archive") && o.archiveAs.trimmed().isEmpty()) {
+        c.fail(ExitUsage, "--archive needs a name");
+        return false;
+    }
+    if (p.has("note") && o.archiveAs.isEmpty()) { c.fail(ExitUsage, "--note goes with --archive=NAME"); return false; }
+    QString err;
+    const int mount = pickMount(c, c.img.get(), p.value("vol", c.g.vol), false, &err);
+    if (mount < 0) { c.fail(ExitUsage, err); return false; }
+    if (p.has("put") && (o.put.trimmed().isEmpty() || p.has("archive") || p.has("extract"))) {
+        c.fail(ExitUsage, "--put=NAME goes by itself (or with --replace)");
+        return false;
+    }
+    if (!o.put.isEmpty()) {
+        const WriteBlock w = writeBlock(c.img.get(), mount);
+        if (w.blocked()) {
+            c.fail(ExitUnsupported, "read-only: " + readOnlyReason(c.img.get(), mount, w));
+            return false;
+        }
+    }
+    int code = ExitFailed;
+    if (!c.img->systemTracks(mount, o, res, &text, &err, &code)) { c.fail(code, err); return false; }
+    if (!o.put.isEmpty()) c.changes.append(Change{"system", c.img->volName(mount), QString(), QString(), o.put}.json());
+    if (!c.g.json && !c.g.quiet) for (const QString &l : std::as_const(text)) printf("%s\n", qPrintable(l));
+    return true;
+}
+
 bool cmdWipe(Ctx &c, const Parsed &p, const QStringList &, Result *res) {
     fs::WipeOptions o;
     if (p.has("fill")) {

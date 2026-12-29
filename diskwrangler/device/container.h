@@ -184,6 +184,11 @@ public:
     // A copy with only this side's tracks, as side 0 of a one-sided disc: for looking at a disc whose sides have nothing
     // to do with each other. Not for saving. (A raw file's sides are only what its layout says: it is copied whole.)
     Container oneSide(int head) const;
+    // These tracks (cylinder, head) by themselves, exactly as they are here (staged writes included), as an ImageDisk
+    // image in memory with this comment: for saving part of a disc. fill puts in what this kind of container doesn't
+    // record: a raw file's densities and sector numbers, a DSK's densities.
+    Container onlyTracks(const QVector<QPair<int, int>> &tracks, const QString &comment,
+                         const std::function<void(Track &)> &fill = {}) const;
 
     // Opens any supported container. A raw image has no tracks until setRawLayout() is called (detection does
     // that); its bytes as stored are always available. err is set on failure.

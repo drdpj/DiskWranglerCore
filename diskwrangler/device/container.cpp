@@ -547,6 +547,29 @@ Container Container::oneSide(int head) const {
     return c;
 }
 
+Container Container::onlyTracks(const QVector<QPair<int, int>> &tracks, const QString &comment,
+                                const std::function<void(Track &)> &fill) const {
+    Container c;
+    c.m_kind = Kind::Imd;
+    c.m_comment = comment;
+    c.m_layout.mode = m_layout.mode;
+    for (int ti = 0; ti < m_tracks.size(); ++ti) {
+        if (!tracks.contains(qMakePair(m_tracks[ti].cyl, m_tracks[ti].head))) continue;
+        Track t = m_tracks[ti];
+        for (int i = 0; i < t.secs.size(); ++i) {
+            if (t.secs[i].missing) continue;
+            const QByteArray d = sectorData(ti, i);
+            if (d != t.secs[i].data) t.imdRaw.clear();             // (its bytes in the file are out of date)
+            t.secs[i].data = d;
+        }
+        if (fill) fill(t);
+        c.m_tracks.append(t);
+    }
+    c.index();
+    c.m_forceSave = true;
+    return c;
+}
+
 bool Container::sidesAreTheSame() const {
     bool same = false;
     QByteArray a, b;

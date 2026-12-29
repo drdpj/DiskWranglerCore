@@ -41,7 +41,7 @@
 #include <diskwrangler/xfer/importer.h>
 #include <diskwrangler/xfer/retrofiles.h>
 
-#define DW_CORE_VERSION "1.20.0"      // the core tag this source is; raise it with every tag
+#define DW_CORE_VERSION "1.21.0"      // the core tag this source is; raise it with every tag
 
 namespace dw {
 namespace cli {
@@ -95,6 +95,14 @@ struct PutOptions {
 // put and copy: --replace, --skip, --force, --letters (the Importer's options, diskwrangler/xfer/importer.h)
 using ImportOptions = xfer::ImportOptions;
 
+// What system does beyond saying what is there (each empty: not that).
+struct SystemOptions {
+    QString extractTo;                   // --extract=HOSTDIR: write its files there
+    QString archiveAs, note;             // --archive=NAME, --note=TEXT: keep a copy under this name
+    QString put;                         // --put=NAME: write the kept one of this name to the disc (staged)
+    bool replace = false, dryRun = false;
+};
+
 // ----- an opened image
 
 class OpenedImage {
@@ -120,6 +128,13 @@ public:
     // "the format is not confirmed; use --format=NAME". It is already a full sentence that says what to do; a refused
     // write reports it as "read-only: " plus this. Default: none (a mount's own reason names its volume instead).
     virtual QString readOnlyWhy() const { return QString(); }
+    // system: what the system tracks of mount i hold (result, and text a line at a time), and what o asks for.
+    // false: err and exit. Only for a program with the option "system".
+    virtual bool systemTracks(int, const SystemOptions &, QJsonObject *, QStringList *, QString *err, int *exit) {
+        *err = "this program doesn't work with system tracks";
+        *exit = ExitUnsupported;
+        return false;
+    }
     // A few words for the header of mount i in a text listing, after the file system's name: cpmdw's
     // "detected - see info" for a layout that is not in its library. Default: none.
     virtual QString volumeNote(int mount) const { Q_UNUSED(mount); return QString(); }
@@ -149,6 +164,8 @@ public:
     // can't open the image (status Foreign, Ambiguous, Unrecognised), so that info can show it.
     virtual OpenOutcome open(const QString &path, const OpenOptions &o) = 0;
     virtual QJsonArray formats() const = 0;                         // new --list
+    // system --list: the systems kept, and text a line at a time.
+    virtual QJsonArray archivedSystems(QStringList *text) const { Q_UNUSED(text); return QJsonArray(); }
     // The --diskdefs files (cpmdw), before new --list, new and open use the format library. warnings: a definition
     // that was skipped, and why (said once, when the files are first loaded). Default: nothing to load.
     virtual bool loadDiskdefs(const QStringList &, QStringList *, QString *, int *) { return true; }
@@ -174,7 +191,8 @@ struct AppInfo {
     // "trim", "title", "dosboot", "container-new", "stamps", "label", "separate-sides", "to-sides", "format-open",
     // "track0" (new and convert: a raw image's track 0 of its own shape at its own size, or padded to a full track),
     // "atominpc" (put: the host files are AtomInPC files, a 16-byte header before the data), "sidecars-hostfs" (get
-    // --sidecars also takes hostfs: RISC OS HostFS names, Name,ttt, instead of .inf files; core v1.9.0).
+    // --sidecars also takes hostfs: RISC OS HostFS names, Name,ttt, instead of .inf files; core v1.9.0), "system" (the
+    // command system; core v1.21.0).
     QStringList options;
 };
 

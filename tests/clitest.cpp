@@ -129,6 +129,22 @@ public:
     std::unique_ptr<device::Linear> lin;
     std::shared_ptr<fat::Volume> fv;
     fs::Disc d;
+    bool systemTracks(int mount, const cli::SystemOptions &o, QJsonObject *r, QStringList *text, QString *err,
+        int *exit) override {
+        if (o.archiveAs == "taken" && !o.replace) {
+            *err = "taken: use --replace"; *exit = cli::ExitConflict;
+            return false;
+        }
+        (*r)["asked"] = QString("%1|%2|%3|%4|%5").arg(mount).arg(o.extractTo, o.archiveAs, o.note, o.dryRun ? "dry"
+            : "");
+        if (!o.put.isEmpty()) {
+            QString e;
+            (*r)["put"] = o.put;
+            return lin->write(0, QByteArray(1, char(0xEB)), &e);
+        }
+        *text << "line one" << "line two";
+        return true;
+    }
     bool open(const QString &path, QString *err) {
         if (!c.open(path, err)) return false;
         c.setRawPadding(0, 0);
@@ -192,6 +208,7 @@ public:
         out.image = std::move(img);
         return out;
     }
+    QJsonArray archivedSystems(QStringList *text) const override { *text << "one"; return QJsonArray{"one"}; }
     QJsonArray formats() const override { return QJsonArray{QJsonObject{{"id", "pc720"}, {"name", "PC 720K"}}}; }
     bool create(const QString &file, const cli::NewOptions &n, QString *err, int *exit) override {
         if (n.format != "pc720") { *err = "unknown format " + n.format; *exit = cli::ExitUsage; return false; }
@@ -215,6 +232,7 @@ static int runConsole(int argc, char **argv) {
     app.program.name = "CLI test";
     app.program.version = "0";
     app.backend = &be;
+    app.options = QStringList{"system"};
     return runCli(argc - 1, argv + 1, app);          // argv[1] was "__cli"
 }
 
@@ -266,7 +284,8 @@ int main(int argc, char **argv) {
     printf("usage, version, new\n");
     {
         Run r = dwcli({"--version"});
-        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.20.0)"), "--version: " + QString(r.out.trimmed()));
+        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.21.0)"), "--version: " +
+              QString(r.out.trimmed()));
         r = dwcli({"rm", "--help"});
         CHECK(r.exit == 0 && r.out.startsWith("usage: clitest rm IMAGE PATH...") && r.out.contains("\noptions: -r, --recursive  --force\n"),
               "rm --help lists its options: " + QString(r.out));
@@ -816,6 +835,35 @@ int main(int argc, char **argv) {
         QFile::copy(m, ro);
         r = dwcli({"--json", "wipe", ro});
         CHECK(r.exit == 6 && msg(r).startsWith("nothing on the disc can be cleared (DOS: reason of the volume)"), "a read-only volume: exit 6: " + msg(r));
+    }
+
+    printf("system (core v1.21.0): what it hands the program, and its usage errors\n");
+    {
+        const QString m = d + "/sys.img";
+        dwcli({"new", m, "--format=pc720"});
+        const auto asked = [](const Run &r) { return r.json["result"].toObject().value("asked").toString(); };
+        Run r = dwcli({"system", m});
+        CHECK(r.exit == 0 && QString::fromUtf8(r.out).split('\n').mid(0, 2) == QStringList({"line one", "line two"}),
+              "its text: " + QString(r.out));
+        r = dwcli({"--json", "system", m});
+        CHECK(r.exit == 0 && asked(r) == "0||||" && !r.json["saved"].toBool(), "nothing asked for: " + asked(r));
+        r = dwcli({"--json", "--dry-run", "system", m, "--extract=out", "--archive=a name", "--note=a note"});
+        CHECK(r.exit == 0 && asked(r) == "0|out|a name|a note|dry", "everything asked for: " + asked(r));
+        r = dwcli({"--json", "system", m, "--archive=taken"});
+        CHECK(r.exit == 5, "a refusal has the program's exit code");
+        CHECK(dwcli({"--json", "system", m, "--archive=taken", "--replace"}).exit == 0, "--replace");
+        CHECK(dwcli({"system", m, "--note=x"}).exit == 2, "--note without --archive: exit 2");
+        CHECK(dwcli({"system", m, "--archive= "}).exit == 2 && dwcli({"system", m, "--extract="}).exit == 2,
+              "empty values: exit 2");
+        CHECK(dwcli({"system", m, "--vol=nope"}).exit == 2, "no such volume: exit 2");
+        CHECK(dwcli({"system", m, "--put=x", "--archive=y"}).exit == 2 && dwcli({"system", m, "--put="}).exit == 2,
+              "--put goes by itself, with a name: exit 2");
+        r = dwcli({"--json", "system", m, "--put=mine"});
+        CHECK(r.exit == 0 && r.json["changes"].toArray().at(0).toObject().value("op") == "system", "--put is a change");
+        r = dwcli({"--json", "system", "--list"});
+        CHECK(r.exit == 0 && r.json["result"].toObject().value("systems").toArray().size() == 1,
+              "--list, without an image");
+        CHECK(dwcli({"system", m, "--list"}).exit == 2, "--list takes no image: exit 2");
     }
 
     printf("undelete and ls --deleted (core v1.8.0)\n");

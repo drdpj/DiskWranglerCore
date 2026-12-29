@@ -490,6 +490,39 @@ int main(int argc, char **argv) {
         CHECK(!b.track(0, 1) && c.heads() == 2 && c.track(0, 1), "the disc itself still has both");
     }
 
+    printf("some of a disc's tracks (onlyTracks): exactly as they are, staged writes too, and saved\n");
+    {
+        Container c;
+        CHECK(c.open(d + "/sides.imd", &err), "opened: " + err);
+        CHECK(c.write(2, 1, 6, QByteArray(128, 'c'), &err), "a staged write: " + err);
+        Container part = c.onlyTracks({{2, 1}, {0, 0}}, "two tracks\nof a disc");
+        CHECK(part.saveAs(d + "/part.imd", Kind::Imd, &err), "saved: " + err);
+        Container r;
+        CHECK(r.open(d + "/part.imd", &err) && r.comment().contains("two tracks") && r.comment().contains("of a disc"),
+              "read back, with its comment: " + r.comment());
+        CHECK(r.track(0, 0) && r.track(2, 1) && !r.track(0, 1) && !r.track(1, 0) && !r.track(2, 0),
+              "only those tracks");
+        QByteArray s;
+        CHECK(r.sectorCount(2, 1) == 16 && r.track(2, 1)->mode == 2 && r.sector(2, 1, 0)->r == 0,
+              "in the track's own shape and density");
+        CHECK(r.read(2, 1, 5, &s) && s == QByteArray(128, 'b') && r.read(2, 1, 6, &s) && s == QByteArray(128, 'c'),
+              "its data, the staged write too");
+        CHECK(c.hasPending() && c.track(1, 0), "the disc itself is as it was");
+        spit(d + "/part.raw", pattern(4 * 9 * 512, 3));
+        RawLayout l;
+        l.cyls = 4; l.heads = 1; l.sectrk = 9; l.seclen = 512;
+        Container raw;
+        CHECK(raw.open(d + "/part.raw", &err) && raw.setRawLayout(l, &err), "a raw file: " + err);
+        const Container filled = raw.onlyTracks({{1, 0}}, QString(), [](Track &t) {
+            t.mode = 1;
+            for (Sector &x : t.secs) x.r += 20;
+        });
+        CHECK(filled.track(1, 0)->mode == 1 && filled.indexOfId(1, 0, 23) == 2,
+              "its density and numbers, as the caller fills them in");
+        CHECK(raw.onlyTracks({{1, 0}}, QString()).read(1, 0, 2, &s) && s == pattern(4 * 9 * 512, 3).mid(11 * 512, 512),
+              "its data");
+    }
+
     printf("SafeSave on its own\n");
     {
         spit(d + "/s.bin", "old");

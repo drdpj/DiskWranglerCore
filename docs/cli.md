@@ -110,6 +110,13 @@ format's `id`, which is what `--format` takes. `--stamps` (no value) makes a CP/
 format that exists so (`rm-sd`, `rm-dd`, `rm-qd`: `new --list --json` says `separateSidesOk`). `get --user-folders=auto` makes `userN` folders only when the items come from more than one
 user area; `put` reads `user0`..`user15` folders as user areas.
 
+### `system` (core v1.21.0; `cpmdw`)
+
+`system IMAGE` says what the system tracks hold; `--extract=HOSTDIR` writes them (and their parts, where they can be told apart) to files, and `--archive=NAME [--note=TEXT]` keeps an exact copy in the
+archive the window uses. `--put=NAME` writes a kept one to the disc, through the run's one checked save; it must fit the disc's tracks exactly (else exit 6), and `--replace` is needed where
+the disc has a system. `system --list` (no IMAGE) lists those kept. `--replace` allows a file or a name already there (else exit 5). A program has the command when its options say `system`, and does the work in
+`OpenedImage::systemTracks`.
+
 ### `map` and `wipe` (core v1.7.0)
 
 `map` lays the disc out as the container has it, one line per track (`cylinder/head`), one character per sector in
