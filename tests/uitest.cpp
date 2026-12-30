@@ -15,13 +15,16 @@
 #include <QFileDialog>
 #include <QMimeData>
 #include <QUrl>
+#include <QWindow>
 #include <QComboBox>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QStatusBar>
 #include <QTabWidget>
 #include <QTimer>
+#include <QToolBar>
 #include <QTreeWidget>
 #include <algorithm>
 #include <cstdio>
@@ -1088,6 +1091,74 @@ static bool sendDrop(QTreeWidget *t, QMimeData *m) {
     return en.isAccepted();
 }
 
+// A drag from the computer as Qt's own window gets it, which finds the widget under the pointer itself: in at the first
+// point, over the others, let go at the last. Whether it could be let go there.
+static bool dragOver(QWidget *w, QMimeData *m, const QList<QPoint> &points) {
+    const auto mods = Qt::NoModifier;
+    QDragEnterEvent en(points.first(), Qt::CopyAction, m, Qt::LeftButton, mods);
+    QApplication::sendEvent(w->windowHandle(), &en);
+    bool taken = false;
+    for (const QPoint &p : points) {
+        QDragMoveEvent mv(p, Qt::CopyAction, m, Qt::LeftButton, mods);
+        QApplication::sendEvent(w->windowHandle(), &mv);
+        taken = mv.isAccepted();
+    }
+    if (taken) {
+        QDropEvent ev(QPointF(points.last()), Qt::CopyAction, m, Qt::LeftButton, mods);
+        QApplication::sendEvent(w->windowHandle(), &ev);
+    } else {
+        QDragLeaveEvent lv;
+        QApplication::sendEvent(w->windowHandle(), &lv);
+    }
+    delete m;
+    QCoreApplication::processEvents();
+    return taken;
+}
+
+static void dropOnBarsTests() {
+    printf("== window kit: files dropped on the menu bar or the button bar open in windows of their own\n");
+    QTemporaryDir tmp;
+    const QString dir = tmp.path();
+    for (const char *n : {"a.img", "b.img", "x.skip"}) { QFile f(dir + "/" + n); openOrStop(f, QIODevice::WriteOnly); f.write("x"); }
+    auto url = [&](const char *n) { return QUrl::fromLocalFile(dir + "/" + n); };
+    memvol::MemDocument doc(1);                    // a disc is open
+    QStringList log;
+    OpensWindow w(&doc);
+    w.m_log = &log;
+    w.menuBar()->setNativeMenuBar(false);
+    w.menuBar()->addMenu("File")->addAction("Open");
+    auto *tb = w.addToolBar("Buttons");
+    auto *button = new QPushButton("Save");
+    tb->addWidget(button);
+    w.statusBar()->showMessage("status");
+    w.pane()->setAcceptDrops(true);
+    w.resize(600, 400);
+    w.show();
+    QCoreApplication::processEvents();
+    auto mid = [&](QWidget *x) { return x->mapTo(&w, x->rect().center()); };
+    const QPoint menu = mid(w.menuBar()), bar = mid(button), list = mid(w.pane()), status = mid(w.statusBar());
+
+    CHECK(dragOver(&w, mimeWith({}, {url("a.img")}), {menu}) && log == QStringList({"new:a.img"}), "the menu bar: a new window");
+    log.clear();
+    CHECK(dragOver(&w, mimeWith({}, {url("x.skip"), url("a.img"), url("b.img")}), {bar}) &&
+              log == QStringList({"new:a.img", "new:b.img"}), "a button of the button bar: a new window each, skipped files left");
+    log.clear();
+    CHECK(dragOver(&w, mimeWith({}, {url("a.img")}), {status, list, menu}) && log == QStringList({"new:a.img"}),
+          "in over the status bar and the list, let go on the menu bar");
+    log.clear();
+    CHECK(!dragOver(&w, mimeWith({}, {url("a.img")}), {menu, status}) && log.isEmpty(), "the status bar takes nothing");
+    dragOver(&w, mimeWith({}, {url("a.img")}), {menu, list});
+    CHECK(log.isEmpty(), "in over the menu bar, let go on the list: the list's drop, nothing opened");
+    CHECK(!dragOver(&w, mimeWith({}, {QUrl::fromLocalFile(dir)}), {menu}), "a folder: not taken");
+    CHECK(!dragOver(&w, mimeWith({{dw::xfer::RetroFilesMime, "{}"}}, {url("a.img")}), {menu}) &&
+              !dragOver(&w, mimeWith({{DW_MIME_SOURCE, "1:2:3"}}, {url("a.img")}), {menu}) && log.isEmpty(),
+          "files dragged out of a disc: not taken");
+    doc.closed = true;
+    CHECK(dragOver(&w, mimeWith({}, {url("a.img"), url("b.img")}), {menu}) && log == QStringList({"this:a.img", "new:b.img"}),
+          "no disc open: the first opens here");
+    for (OpensWindow *x : std::as_const(w.made)) delete x;
+}
+
 static void sixcTests() {
     using dw::fs::Path;
     using DW = dw::ui::DiscWindow;
@@ -2062,6 +2133,7 @@ int main(int argc, char **argv) {
     kitTests();
     openTests();
     sixcTests();
+    dropOnBarsTests();
     printf("== the disc map (core v1.7.0)\n");
     discMapTests();
     printf("== undelete (core v1.8.0)\n");

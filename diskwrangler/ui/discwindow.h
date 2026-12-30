@@ -479,6 +479,12 @@ protected:
     void hostFilesDropped(VolumePane *pane, QTreeWidgetItem *target, const QStringList &paths);
     void openDropped(const QStringList &paths);
 
+    // Files dropped above the panes, on the menu bar or the button bar: always openDropped, so a window with a disc
+    // opens them in new windows instead of adding them to it. Only the computer's own files (droppedToOpen).
+    void dragEnterEvent(QDragEnterEvent *e) override;
+    void dragMoveEvent(QDragMoveEvent *e) override;
+    void dropEvent(QDropEvent *e) override;
+
     // ----- hooks: importing (importItems)
     // The session's hooks for an import into mount (ImportHooks). The kit fills conflict with askReplace if the
     // program leaves it empty. Default: nothing but that.
@@ -494,6 +500,8 @@ protected:
     QString documentName() const;
 
 private:
+    bool abovePanes(const QPoint &pos) const;
+    QStringList droppedToOpen(const QMimeData *m) const;
     void makePanes();
     void makeActions();
     QAction *makeAction(Act a);

@@ -1144,3 +1144,9 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    gives an ImageDisk image in memory of just those tracks, exactly as they are (numbers, order, density, staged writes), to save. `system` is a command only
    for a program whose options have it; the core reads its options and hands them to `OpenedImage::systemTracks`. Tests: sections in `devicetest` and
    `clitest`. `DW_CORE_VERSION` is 1.21.0.
+24. **Files dropped on the menu bar or the button bar are opened (core v1.21.1).** `DiscWindow` takes drops itself:
+   files let go above the panes go to `openDropped`, whatever the program does with files dropped on a disc, so each
+   opens in a new window when this one has a disc. Files dragged out of a disc window aren't taken: they are copies in
+   a temporary folder. The enter is taken anywhere in the window, the moves only above the panes (Qt sends no moves to
+   a widget that refused the enter). Tests: `uitest` through the window's own drag events; CP/M's `xdragtest` with the
+   real pointer. `DW_CORE_VERSION` is 1.21.1.

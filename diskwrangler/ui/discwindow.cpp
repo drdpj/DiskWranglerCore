@@ -21,11 +21,15 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFileInfo>
 #include <QLayout>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPushButton>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -34,6 +38,7 @@
 #include <diskwrangler/app/handoff.h>
 #include <diskwrangler/ui/handoffdialog.h>
 #include <diskwrangler/xfer/hostname.h>
+#include <diskwrangler/xfer/mime.h>
 
 namespace dw {
 namespace ui {
@@ -103,6 +108,7 @@ private:
 
 void DiscWindow::setupKit() {
     new MenuBarFloor(this, menuBar());
+    setAcceptDrops(true);
     makePanes();
     makeActions();
     connect(QApplication::clipboard(), &QClipboard::dataChanged, this, &DiscWindow::updateUi);
@@ -200,6 +206,43 @@ void DiscWindow::openDropped(const QStringList &paths) {
             if (!w->openFile(p) && closeFailedWindow()) w->close();
         }
     });
+}
+
+bool DiscWindow::abovePanes(const QPoint &pos) const {
+    return centralWidget() && pos.y() < centralWidget()->mapTo(this, QPoint(0, 0)).y();
+}
+
+// The files a drop above the panes would open. None from a disc window, this program's or another's: those files are
+// copies in a temporary folder that goes when that program ends, no place to open a disc and change it.
+QStringList DiscWindow::droppedToOpen(const QMimeData *m) const {
+    QStringList files;
+    if (m->hasFormat(DW_MIME_SOURCE) || m->hasFormat(xfer::RetroFilesMime)) return files;
+    const auto urls = m->urls();
+    for (const QUrl &u : urls)
+        if (u.isLocalFile() && !dropSkipsFile(u.toLocalFile())) files << u.toLocalFile();
+    return files;
+}
+
+// Taken wherever it enters the window: Qt sends no moves to a widget that refused the enter, so a drag that came in
+// over the status bar could never be dropped on the menus. The moves say where it can be let go.
+void DiscWindow::dragEnterEvent(QDragEnterEvent *e) {
+    if (droppedToOpen(e->mimeData()).isEmpty()) return;
+    e->setDropAction(Qt::CopyAction);
+    e->accept();
+}
+
+void DiscWindow::dragMoveEvent(QDragMoveEvent *e) {
+    if (!abovePanes(VolumePane::dropPos(e))) { e->ignore(); return; }
+    e->setDropAction(Qt::CopyAction);
+    e->accept();
+}
+
+void DiscWindow::dropEvent(QDropEvent *e) {
+    const QStringList files = droppedToOpen(e->mimeData());
+    if (files.isEmpty() || !abovePanes(VolumePane::dropPos(e))) { e->ignore(); return; }
+    e->setDropAction(Qt::CopyAction);
+    e->accept();
+    openDropped(files);
 }
 
 VolumePane *DiscWindow::pane(const QString &group) const {
