@@ -1150,3 +1150,10 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    a temporary folder. The enter is taken anywhere in the window, the moves only above the panes (Qt sends no moves to
    a widget that refused the enter). Tests: `uitest` through the window's own drag events; CP/M's `xdragtest` with the
    real pointer. `DW_CORE_VERSION` is 1.21.1.
+25. **Zip files (core v1.22.0, Acorn Disk Wrangler series `acorn-zip`).** An optional module, `diskwrangler/archive/` (`diskwrangler-archive.pri`,
+   `DiskWrangler::Archive`), reads zips: `ZipFile` lists the entries with their extra fields and unpacks stored and deflated ones, each checked by its
+   CRC. What an extra field means, and the volume that shows the files, are the program's (Acorn's `ZipVolume`). An archive's files come from
+   several filesystems, so `Volume::sourceFsOf(dir, entry)` says which each came from, for its copy's `sourceFs` (default: `fsId()`, as before).
+   A last extra field that claims more than there is gives what there is (some RISC OS zips count its header), and a size that is wrong doesn't
+   matter when the CRC is right: both seen in real zips. Not read: zips in several parts, ZIP64, other packings. Test: `ziptest`.
+   `DW_CORE_VERSION` is 1.22.0.

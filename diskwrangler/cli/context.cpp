@@ -214,7 +214,7 @@ bool exportItem(Ctx &c, const VolRef &r, const Path &dir, const fs::Entry &e, Tr
     t.isDir = e.isDir();
     t.when = e.modified;
     t.attrs = r.v->toRetroIn(dir, e);
-    t.sourceFs = r.v->fsId();
+    t.sourceFs = r.v->sourceFsOf(dir, e);
     QString why;
     if (e.isDir()) {
         QVector<fs::Entry> l;

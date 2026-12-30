@@ -120,7 +120,7 @@ The same for two files dragged from a DFS disc (`"filesystem": "dfs"`). They hav
 | `format` | yes | always `"retro-files"` |
 | `version` | yes | `1`. A receiver that finds a higher number should ignore the JSON and use the plain files. Version 1 receivers ignore keys they don't know, so new optional keys don't need a new version. |
 | `generator` | no | the sending program, for information |
-| `source.filesystem` | yes | the filesystem the items came from: `"adfs"` (RISC OS's D, E and F floppies too), `"dfs"` (Acorn Atom discs too), `"fat"` (PC and Acorn DOS Plus), `"cfs"` (a BBC Micro or Electron tape; Acorn Disk Wrangler's own drags and copies say `"fat"` for one up to 1.12.0, a mistake), `"cpm"` (CP/M Disk Wrangler; Torch CP/N discs too), `"flex"` and `"uniflex"` (FLEX Disk Wrangler), or another short lower-case name. A receiver uses it to interpret `name` and to decide how to convert. |
+| `source.filesystem` | yes | the filesystem the items came from: `"adfs"` (RISC OS's D, E and F floppies too), `"dfs"` (Acorn Atom discs too), `"fat"` (PC and Acorn DOS Plus), `"cfs"` (a BBC Micro or Electron tape; Acorn Disk Wrangler's own drags and copies say `"fat"` for one up to 1.12.0, a mistake), `"cpm"` (CP/M Disk Wrangler; Torch CP/N discs too), `"flex"` and `"uniflex"` (FLEX Disk Wrangler), `"zip"` (plain files from a zip file; those with Acorn addresses are `"adfs"` or `"dfs"`), or another short lower-case name. A receiver uses it to interpret `name` and to decide how to convert. |
 | `source.image` | no | file name of the disc image, for information |
 | `base` | yes | `file:` URL of the base folder. Item paths are relative to it. |
 | `items` | yes | every file and directory in the drag, **parents before their contents** |

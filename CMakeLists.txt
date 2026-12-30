@@ -61,6 +61,13 @@ add_library(diskwrangler-tape STATIC
 add_library(DiskWrangler::Tape ALIAS diskwrangler-tape)
 target_link_libraries(diskwrangler-tape PUBLIC DiskWrangler::Device)
 
+# The archive module (QtCore only, optional): reading zip files.
+add_library(diskwrangler-archive STATIC
+    diskwrangler/archive/zipfile.cpp
+    diskwrangler/archive/zipfile.h)
+add_library(DiskWrangler::Archive ALIAS diskwrangler-archive)
+target_link_libraries(diskwrangler-archive PUBLIC DiskWrangler::Tape)
+
 # The filesystem layer (QtCore only): Volume, Disc, detection by tiers, new-disc presets.
 add_library(diskwrangler-fs STATIC
     diskwrangler/fs/detection.cpp
@@ -198,6 +205,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     if(Python3_FOUND)
         add_test(NAME tapecheck COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tape_check.py $<TARGET_FILE:tapetest>)
     endif()
+    add_executable(ziptest tests/ziptest.cpp)
+    target_link_libraries(ziptest DiskWrangler::Archive)
+    add_test(NAME ziptest COMMAND ziptest)
     add_executable(usagetest tests/usagetest.cpp)
     target_link_libraries(usagetest DiskWrangler::Dfs DiskWrangler::Fat)
     add_test(NAME usagetest COMMAND usagetest)

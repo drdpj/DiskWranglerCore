@@ -195,6 +195,9 @@ public:
     virtual QString transferName(const Entry &e) const { return e.shown(); }
     // What to call an entry on the host when that isn't its name (CP/M in a national character set). Empty = its name.
     virtual QString hostNameFor(const Entry &) const { return QString(); }
+    // The filesystem an entry listed in dir came from, as its copy says it (TransferItem::sourceFs). Default: this one.
+    // An archive's files each have their own: an ADFS file, a DFS file, or (empty) one like any on the computer.
+    virtual QString sourceFsOf(const Path &dir, const Entry &e) const { Q_UNUSED(dir); Q_UNUSED(e); return fsId(); }
 
     virtual bool list(const Path &dir, QVector<Entry> *out, QString *err) const = 0;
     virtual bool stat(const Path &node, Entry *out, QString *err) const;     // by default: list the parent, find it

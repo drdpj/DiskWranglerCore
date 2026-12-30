@@ -283,7 +283,7 @@ bool DiscWindow::exportEntry(const fs::Volume *v, const fs::Path &path, const fs
     if (t->hostName.isEmpty() && e.shown() != e.name) t->hostName = e.name;   // "GAME (2)": two GAMEs don't collide
     t->when = e.modified;
     t->attrs = v->toRetroIn(path.parent(), e);
-    t->sourceFs = v->fsId();
+    t->sourceFs = v->sourceFsOf(path.parent(), e);
     t->isDir = e.isDir();
     if (!e.isDir()) return v->read(path, &t->data, err);
     if (depth > 64) { *err = "directory nesting too deep"; return false; }
