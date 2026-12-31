@@ -41,7 +41,7 @@ using xfer::Change;
 
 struct GlobalOpts {
     bool json = false, dryRun = false, backup = false, quiet = false;
-    QString vol, fs, sides, format, charset;
+    QString vol, fs, sides, format, charset, password;
     QStringList diskdefs;
 };
 
@@ -65,7 +65,7 @@ struct Ctx {
     void addChanges(const QVector<Change> &v) { for (const Change &c : v) changes.append(c.json()); }
     OpenOptions openOptions() const {
         OpenOptions o;
-        o.fs = g.fs; o.format = g.format; o.charset = g.charset; o.sides = g.sides; o.diskdefs = g.diskdefs;
+        o.fs = g.fs; o.format = g.format; o.charset = g.charset; o.sides = g.sides; o.diskdefs = g.diskdefs; o.password = g.password;
         return o;
     }
 };

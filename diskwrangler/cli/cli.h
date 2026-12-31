@@ -41,7 +41,7 @@
 #include <diskwrangler/xfer/importer.h>
 #include <diskwrangler/xfer/retrofiles.h>
 
-#define DW_CORE_VERSION "1.22.0"      // the core tag this source is; raise it with every tag
+#define DW_CORE_VERSION "1.23.0"      // the core tag this source is; raise it with every tag
 
 namespace dw {
 namespace cli {
@@ -67,6 +67,7 @@ struct OpenOptions {
     QString charset;                     // --charset
     QString sides;                       // --sides: "", "auto", "interleaved", "sequential" (acorndw)
     QStringList diskdefs;                // --diskdefs
+    QString password;                    // --password (an archive's files; core v1.23.0)
 };
 
 struct NewOptions {
@@ -192,7 +193,7 @@ struct AppInfo {
     // "track0" (new and convert: a raw image's track 0 of its own shape at its own size, or padded to a full track),
     // "atominpc" (put: the host files are AtomInPC files, a 16-byte header before the data), "sidecars-hostfs" (get
     // --sidecars also takes hostfs: RISC OS HostFS names, Name,ttt, instead of .inf files; core v1.9.0), "system" (the
-    // command system; core v1.21.0).
+    // command system; core v1.21.0), "password" (global: for an archive's files; core v1.23.0).
     QStringList options;
 };
 

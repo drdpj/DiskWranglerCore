@@ -284,8 +284,10 @@ int main(int argc, char **argv) {
     printf("usage, version, new\n");
     {
         Run r = dwcli({"--version"});
-        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.22.0)"), "--version: " +
+        CHECK(r.exit == 0 && r.out.startsWith("clitest 0 (DiskWranglerCore 1.23.0)"), "--version: " +
               QString(r.out.trimmed()));
+        r = dwcli({"--password=x", "ls", "a.img"});      // an option a tool must ask for (AppInfo::options)
+        CHECK(r.exit == 2 && !dwcli({"--help"}).out.contains("--password"), "--password isn't clitest's: exit " + QString::number(r.exit));
         r = dwcli({"rm", "--help"});
         CHECK(r.exit == 0 && r.out.startsWith("usage: clitest rm IMAGE PATH...") && r.out.contains("\noptions: -r, --recursive  --force\n"),
               "rm --help lists its options: " + QString(r.out));

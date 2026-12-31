@@ -33,6 +33,7 @@ it names no option the program doesn't take. A new option or command fails that 
 | `-f NAME`, `--format=NAME` | On `new`, the format to make; `cpmdw` also takes it with any command, a library format to read the disc as |
 | `--diskdefs=FILE` | `cpmdw`: more diskdefs (repeatable); a definition in them that is skipped is a warning, with the reason |
 | `--charset=NAME` | `cpmdw`: the character set for names and text |
+| `--password=TEXT` | `acorndw`: the password of the files in a Spark or ArcFS archive |
 | `--version`, `-h`, `--help` | |
 
 ## Commands

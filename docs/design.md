@@ -1157,3 +1157,5 @@ Series 6c (v1.0.0): the consolidation. Nothing a user sees changes apart from it
    A last extra field that claims more than there is gives what there is (some RISC OS zips count its header), and a size that is wrong doesn't
    matter when the CRC is right: both seen in real zips. Not read: zips in several parts, ZIP64, other packings. Test: `ziptest`.
    `DW_CORE_VERSION` is 1.22.0.
+26. **`--password` (core v1.23.0, Acorn Disk Wrangler series `acorn-archives`).** A global console option for a program that asks for it (`AppInfo::options`, "password"),
+   passed on in `OpenOptions::password`. What it opens is the program's business (`acorndw`: Spark and ArcFS archives). `DW_CORE_VERSION` is 1.23.0.

@@ -51,6 +51,7 @@ QVector<OptSpec> globalSpecs(const AppInfo &app) {
     s.append({"format", 'f', true, false});                    // cpmdw: a diskdef; acorndw: a preset id, on new only
     if (has("diskdefs")) s.append({"diskdefs", QChar(), true, true});
     if (has("charset")) s.append({"charset", QChar(), true, false});
+    if (has("password")) s.append({"password", QChar(), true, false});
     return s;
 }
 
@@ -176,7 +177,8 @@ QString usageText(const AppInfo &app, const QVector<CmdDef> &t) {
     QString s = QString("usage: %1 [GLOBAL OPTIONS] COMMAND [OPTIONS] ARGS...\n\ncommands:\n").arg(app.tool);
     for (const CmdDef &d : t) s += QString("  %1 %2\n      %3\n").arg(d.name, d.synopsis, d.summary);
     s += "\nglobal options: --json --dry-run --vol=NAME --fs=ID --backup -q|--quiet -h|--help --version";
-    for (const char *o : {"sides", "diskdefs", "charset"}) if (app.options.contains(QString::fromLatin1(o))) s += QString(" --") + o + "=...";
+    for (const char *o : {"sides", "diskdefs", "charset", "password"})
+        if (app.options.contains(QString::fromLatin1(o))) s += QString(" --") + o + "=...";
     s += " -f|--format=NAME\n";
     s += QString("'%1 COMMAND --help' lists a command's options. The full reference: 'man %1' (the Linux .deb), or\n"
                  "docs/cli.md in DiskWranglerCore.\n").arg(app.tool);
@@ -186,7 +188,7 @@ QString usageText(const AppInfo &app, const QVector<CmdDef> &t) {
 bool globalsFrom(const Parsed &p, GlobalOpts *g) {
     g->json = p.has("json"); g->dryRun = p.has("dry-run"); g->backup = p.has("backup"); g->quiet = p.has("quiet");
     g->vol = p.value("vol"); g->fs = p.value("fs"); g->sides = p.value("sides"); g->format = p.value("format");
-    g->charset = p.value("charset"); g->diskdefs = p.values("diskdefs");
+    g->charset = p.value("charset"); g->password = p.value("password"); g->diskdefs = p.values("diskdefs");
     return true;
 }
 
